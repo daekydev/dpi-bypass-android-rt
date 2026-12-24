@@ -12,7 +12,8 @@
 
 use crate::config::Config;
 use crate::engine::{Doh, Shared, Stats};
-use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JStaticMethodID, JString, JValue};
+use jni::signature::ReturnType;
 use jni::sys::{jboolean, jint, jstring, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -43,9 +44,19 @@ fn stop_engine() {
     }
 }
 
+/// Calls `DohBridge.post` from Rust worker threads.
+///
+/// The class reference and method ID are resolved once on the Java thread
+/// that starts the engine. `FindClass` from a native thread attached with
+/// `AttachCurrentThread` uses the boot class loader on Android and cannot see
+/// app classes; the failed lookup leaves a pending Java exception that makes
+/// ART abort the process on the next JNI call. Every JNI error is cleared so
+/// no pending exception can cross a thread detach.
 struct JniDoh {
     vm: JavaVM,
     endpoints: Vec<String>,
+    class: GlobalRef,
+    method: JStaticMethodID,
 }
 
 impl Doh for JniDoh {
@@ -59,6 +70,7 @@ impl Doh for JniDoh {
             let url: JString = match env.new_string(ep) {
                 Ok(s) => s,
                 Err(e) => {
+                    let _ = env.exception_clear();
                     last = format!("new_string: {e}");
                     continue;
                 }
@@ -66,36 +78,56 @@ impl Doh for JniDoh {
             let arr: JByteArray = match env.byte_array_from_slice(query) {
                 Ok(a) => a,
                 Err(e) => {
+                    let _ = env.exception_clear();
                     last = format!("byte_array: {e}");
                     continue;
                 }
             };
             let url_obj: JObject = JObject::from(url);
             let arr_obj: JObject = JObject::from(arr);
-            let res = env.call_static_method(
-                "dev/dpibypass/DohBridge",
-                "post",
-                "(Ljava/lang/String;[B)[B",
-                &[JValue::Object(&url_obj), JValue::Object(&arr_obj)],
-            );
+            let args = [
+                JValue::Object(&url_obj).as_jni(),
+                JValue::Object(&arr_obj).as_jni(),
+            ];
+            // SAFETY: `class` holds a global reference to DohBridge and
+            // `method` was resolved from that same class for the exact
+            // signature "(Ljava/lang/String;[B)[B"; arg types match it.
+            let res = unsafe {
+                env.call_static_method_unchecked(
+                    &self.class,
+                    self.method,
+                    ReturnType::Array,
+                    &args,
+                )
+            };
             match res {
                 Ok(v) => {
-                    if let Ok(obj) = v.l() {
-                        if !obj.is_null() {
+                    match v.l() {
+                        Ok(obj) if !obj.is_null() => {
                             let jarr = JByteArray::from(obj);
                             match env.convert_byte_array(&jarr) {
                                 Ok(bytes) if bytes.len() >= 12 => return Ok(bytes),
                                 Ok(_) => last = format!("{ep}: yanit cok kisa"),
-                                Err(e) => last = format!("{ep}: {e}"),
+                                Err(e) => {
+                                    let _ = env.exception_clear();
+                                    last = format!("{ep}: {e}");
+                                }
                             }
-                        } else {
-                            last = format!("{ep}: bos yanit");
+                        }
+                        Ok(_) => last = format!("{ep}: bos yanit"),
+                        Err(e) => {
+                            let _ = env.exception_clear();
+                            last = format!("{ep}: {e}");
                         }
                     }
                 }
-                Err(e) => last = format!("{ep}: {e}"),
+                Err(e) => {
+                    let _ = env.exception_clear();
+                    last = format!("{ep}: {e}");
+                }
             }
         }
+        let _ = env.exception_clear();
         Err(last)
     }
 }
@@ -121,9 +153,35 @@ where
         }
     };
     let doh: Option<Arc<dyn Doh>> = if cfg.doh.enabled {
+        let class = match env.find_class("dev/dpibypass/DohBridge") {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = env.exception_clear();
+                crate::log_line(&format!("DohBridge sinifi bulunamadi: {e}"));
+                return -5;
+            }
+        };
+        let class_ref = match env.new_global_ref(&class) {
+            Ok(g) => g,
+            Err(e) => {
+                let _ = env.exception_clear();
+                crate::log_line(&format!("DohBridge referansi alinamadi: {e}"));
+                return -5;
+            }
+        };
+        let method = match env.get_static_method_id(&class_ref, "post", "(Ljava/lang/String;[B)[B") {
+            Ok(m) => m,
+            Err(e) => {
+                let _ = env.exception_clear();
+                crate::log_line(&format!("DohBridge.post bulunamadi: {e}"));
+                return -5;
+            }
+        };
         Some(Arc::new(JniDoh {
             vm,
             endpoints: cfg.doh.endpoints.clone(),
+            class: class_ref,
+            method,
         }))
     } else {
         None

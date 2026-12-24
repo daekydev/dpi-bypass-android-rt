@@ -128,6 +128,18 @@ Ayarlar:
   DNS (UDP/53) ve TCP işlenir.
 - VPN modu IPv4 kullanır; IPv6 üzerinden gelen engeller bu modda kapsanmaz.
 
+## Sürüm 0.3.1 — çökme düzeltmesi
+
+- **DoH köprüsü çökmesi:** Rust motoru `DohBridge.post` çağrısını kendi iş
+  parçacığından JNI ile yapıyordu. Android'de `FindClass` uygulama sınıflarını
+  bu iş parçacığında bulamaz; oluşan Java istisnası temizlenmediği için ART
+  süreci sonlandırıyordu (uygulama her DNS sorgusunda çöküp yeniden
+  başlıyordu). Artık `DohBridge` sınıfı ve `post` yöntemi Java iş parçacığında
+  bir kez çözülüp önbelleğe alınıyor; her JNI hatasından sonra bekleyen
+  istisna temizleniyor.
+- Yerel TUN uçtan uca testi ve JNI DoH testi ile doğrulandı (normal yanıt,
+  Java istisnası sonrası çalışmaya devam, AAAA bastırma, durdurma).
+
 ## Sürüm 0.3.0 — kararlılık düzeltmeleri
 
 - Uygulama seçimi düzeltildi: Android izin verilen ve yasaklanan uygulama
