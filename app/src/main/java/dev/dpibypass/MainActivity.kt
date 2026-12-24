@@ -3,6 +3,7 @@ package dev.dpibypass
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -15,11 +16,10 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -31,25 +31,31 @@ class MainActivity : Activity() {
     private lateinit var statusDot: View
     private lateinit var statusTitle: TextView
     private lateinit var statusSub: TextView
-    private lateinit var toggleBtn: Button
-    private lateinit var strategySpinner: Spinner
+    private lateinit var toggleBtn: TextView
+    private lateinit var strategyRows: ArrayList<TextView>
+    private lateinit var strategyDesc: TextView
     private lateinit var ttlEdit: EditText
     private lateinit var dohSwitch: Switch
     private lateinit var rootSwitch: Switch
     private val appSwitches = ArrayList<Pair<String, Switch>>()
+    private var strategyIndex = 0
 
-    private val strategies = arrayOf("tlsrec (önerilen)", "split", "fake (TTL)", "none")
-    private val strategyValues = arrayOf("tlsrec", "split", "fake", "none")
+    private val strategies = arrayOf("tlsrec", "split", "fake", "none")
+    private val strategyDescList = arrayOf(
+        "TLS kaydını iki parçaya böler (önerilen)",
+        "İlk paketi SNI'dan önce böler",
+        "Sahte paket gönderir, TTL değerini kullanır",
+        "Bölme yapmaz, yalnızca DNS ve yönlendirme"
+    )
 
-    private val accent = Color.parseColor("#5865F2")
-    private val accent2 = Color.parseColor("#7C5CFF")
-    private val okGreen = Color.parseColor("#22C55E")
-    private val dangerRed = Color.parseColor("#EF4444")
-    private val textDark = Color.parseColor("#111827")
-    private val textGray = Color.parseColor("#6B7280")
-    private val cardBg = Color.parseColor("#FFFFFF")
-    private val pageBg = Color.parseColor("#F1F3F8")
-    private val fieldBg = Color.parseColor("#EEF0F6")
+    private val accent = Color.parseColor("#C9F73A")
+    private val ink = Color.parseColor("#0D1015")
+    private val surface = Color.parseColor("#141920")
+    private val surface2 = Color.parseColor("#0B0F14")
+    private val border = Color.parseColor("#242C37")
+    private val textMain = Color.parseColor("#F3F1EA")
+    private val textMuted = Color.parseColor("#8A94A3")
+    private val danger = Color.parseColor("#FF6B5A")
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -61,7 +67,20 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
-            window.statusBarColor = accent
+            window.statusBarColor = ink
+            window.navigationBarColor = ink
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(ink))
+            // koyu arka planda acik renkli sistem ikonlari
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.insetsController?.setSystemBarsAppearance(
+                    0,
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = 0
+            }
         } catch (_: Throwable) {
         }
         setContentView(buildUi())
@@ -96,43 +115,54 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun gradient(): GradientDrawable {
-        return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(accent, accent2)).apply {
-            cornerRadius = 0f
-        }
-    }
-
     private fun textView(t: String, size: Float, color: Int, bold: Boolean = false): TextView {
         return TextView(this).apply {
             text = t
             textSize = size
             setTextColor(color)
-            if (bold) typeface = Typeface.DEFAULT_BOLD
+            if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            includeFontPadding = false
         }
     }
 
-    private fun card(): LinearLayout {
+    private fun panel(): LinearLayout {
         val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(cardBg, 18)
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            elevation = dp(2).toFloat()
+            background = rounded(surface, 22, border)
+            setPadding(dp(18), dp(18), dp(18), dp(18))
         }
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        lp.topMargin = dp(14)
         c.layoutParams = lp
         return c
     }
 
-    private fun cardTitle(t: String): TextView {
-        return textView(t, 15f, textDark, bold = true).apply {
-            setPadding(0, 0, 0, dp(10))
+    private fun sectionLabel(t: String): TextView {
+        return textView(t, 11.5f, textMuted, bold = true).apply {
+            letterSpacing = 0.16f
+            setPadding(dp(4), dp(22), dp(4), dp(8))
         }
     }
 
-    private fun fieldLabel(t: String): TextView {
-        return textView(t, 12f, textGray).apply {
-            setPadding(dp(2), dp(8), 0, dp(4))
+    private fun divider(): View {
+        return View(this).apply {
+            setBackgroundColor(border)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                topMargin = dp(10)
+                bottomMargin = dp(10)
+            }
+        }
+    }
+
+    private fun tintedSwitch(): Switch {
+        return Switch(this).apply {
+            thumbTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(ink, textMuted)
+            )
+            trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(accent, border)
+            )
         }
     }
 
@@ -140,12 +170,14 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
+            setPadding(0, dp(10), 0, dp(10))
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                addView(textView(title, 14f, textDark))
-                addView(textView(subtitle, 12f, textGray))
+                addView(textView(title, 14.5f, textMain))
+                addView(textView(subtitle, 12f, textMuted).apply {
+                    setPadding(0, dp(3), 0, 0)
+                })
             })
             addView(sw)
         }
@@ -156,106 +188,119 @@ class MainActivity : Activity() {
     private fun buildUi(): View {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(pageBg)
+            setBackgroundColor(ink)
+            setPadding(dp(18), dp(36), dp(18), dp(36))
         }
 
         // Ust baslik
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = gradient()
-            setPadding(dp(20), dp(28), dp(20), dp(24))
-        }
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(4), dp(6))
         }
-        val logo = android.widget.ImageView(this).apply {
+        val logo = ImageView(this).apply {
             setImageResource(R.drawable.ic_logo)
-            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(12) }
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(12) }
             adjustViewBounds = true
         }
         headerRow.addView(logo)
-        val headerCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        headerCol.addView(textView("Geçit", 28f, Color.WHITE, bold = true))
-        headerCol.addView(textView("Uygulama bazlı DPI bypass · hız limiti yok", 13f, Color.parseColor("#E5E7FF")).apply {
-            setPadding(0, dp(2), 0, 0)
+        headerRow.addView(textView("Geçit", 31f, textMain, bold = true).apply {
+            letterSpacing = -0.02f
         })
-        headerRow.addView(headerCol)
-        header.addView(headerRow)
-        page.addView(header)
+        page.addView(headerRow)
+        page.addView(textView("Uygulama bazlı DPI bypass · hız limiti yok", 13f, textMuted).apply {
+            setPadding(dp(4), 0, dp(4), dp(20))
+        })
 
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(4), dp(16), dp(28))
-        }
-
-        // Durum karti
-        val statusCard = card().apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (-dp(14)).toInt() } }
-        val statusRow = LinearLayout(this).apply {
+        // Durum paneli
+        val statusCard = panel()
+        val statusTop = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         statusDot = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(12) }
-            background = rounded(textGray, 6)
+            layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply { marginEnd = dp(8) }
+            background = rounded(textMuted, 5)
         }
-        statusRow.addView(statusDot)
-        val statusCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        statusTop.addView(statusDot)
+        statusTop.addView(textView("DURUM", 11.5f, textMuted, bold = true).apply { letterSpacing = 0.16f })
+        statusCard.addView(statusTop)
+        statusTitle = textView("Kapalı", 28f, textMain, bold = true).apply {
+            letterSpacing = -0.02f
+            setPadding(0, dp(12), 0, 0)
         }
-        statusTitle = textView("Kapalı", 16f, textDark, bold = true)
-        statusSub = textView("Bağlantı yok", 12f, textGray)
-        statusCol.addView(statusTitle)
-        statusCol.addView(statusSub)
-        statusRow.addView(statusCol)
-        toggleBtn = Button(this).apply {
-            text = "Başlat"
-            textSize = 14f
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            background = rounded(accent, 12)
-            setPadding(dp(18), dp(10), dp(18), dp(10))
-            minWidth = 0
-            minimumWidth = 0
-            stateListAnimator = null
+        statusCard.addView(statusTitle)
+        statusSub = textView("Bağlantı yok", 13f, textMuted).apply {
+            setPadding(0, dp(6), 0, dp(18))
+        }
+        statusCard.addView(statusSub)
+        toggleBtn = textView("Başlat", 16f, ink, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(accent, 15)
+            setPadding(dp(18), dp(15), dp(18), dp(15))
+            isClickable = true
+            isFocusable = true
             setOnClickListener { onToggle() }
         }
-        statusRow.addView(toggleBtn)
-        statusCard.addView(statusRow)
-        content.addView(statusCard)
+        statusCard.addView(toggleBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        page.addView(statusCard)
 
         // Baglanti ayarlari
-        val netCard = card()
-        netCard.addView(cardTitle("Bağlantı ayarları"))
-        netCard.addView(fieldLabel("Strateji"))
-        strategySpinner = Spinner(this).apply {
-            adapter = android.widget.ArrayAdapter(
-                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, strategies
-            )
+        page.addView(sectionLabel("BAĞLANTI"))
+        val netCard = panel()
+        netCard.addView(textView("Strateji", 14.5f, textMain))
+        val seg = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(surface2, 14, border)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
         }
-        netCard.addView(strategySpinner)
-        netCard.addView(fieldLabel("Fake TTL (değer 1–64)"))
+        strategyRows = ArrayList()
+        for (i in strategies.indices) {
+            val item = textView(strategies[i], 13f, textMuted).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = if (i < strategies.size - 1) dp(2) else 0
+                }
+                setOnClickListener { selectStrategy(i) }
+            }
+            strategyRows.add(item)
+            seg.addView(item)
+        }
+        netCard.addView(seg)
+        strategyDesc = textView(strategyDescList[0], 12f, textMuted).apply {
+            setPadding(dp(2), dp(8), 0, 0)
+        }
+        netCard.addView(strategyDesc)
+        netCard.addView(divider())
+        netCard.addView(textView("Fake TTL (1–64)", 14.5f, textMain))
         ttlEdit = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setText("8")
-            setTextColor(textDark)
-            background = rounded(fieldBg, 10)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setTextColor(textMain)
+            textSize = 14.5f
+            background = rounded(surface2, 12, border)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
+            includeFontPadding = false
         }
         netCard.addView(ttlEdit)
-        dohSwitch = Switch(this)
+        netCard.addView(divider())
+        dohSwitch = tintedSwitch()
         netCard.addView(switchRow("DNS-over-HTTPS", "Engelli alan adlarını şifreli çöz", dohSwitch))
-        content.addView(netCard)
+        page.addView(netCard)
 
         // Uygulamalar
-        val appCard = card()
-        appCard.addView(cardTitle("Tünellenecek uygulamalar"))
-        appCard.addView(textView("Yalnızca açık olan uygulamaların trafiği tunelden geçer. Hiçbiri seçilmezse tüm trafik geçer.", 12f, textGray).apply {
-            setPadding(0, 0, 0, dp(6))
+        page.addView(sectionLabel("UYGULAMALAR"))
+        val appCard = panel()
+        appCard.addView(textView("Tünellenecek uygulamalar", 14.5f, textMain))
+        appCard.addView(textView("Yalnızca açık olan uygulamaların trafiği tunelden geçer. Hiçbiri seçilmezse tüm trafik geçer.", 12f, textMuted).apply {
+            setPadding(0, dp(4), 0, dp(4))
         })
         val pm = packageManager
         val launcher = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -268,46 +313,64 @@ class MainActivity : Activity() {
         } catch (_: Throwable) {
             emptyList()
         }
-        for (info in apps) {
+        for ((idx, info) in apps.withIndex()) {
             val label = try {
                 info.loadLabel(pm).toString()
             } catch (_: Throwable) {
                 info.packageName
             }
-            val sw = Switch(this)
+            if (idx > 0) appCard.addView(divider())
+            val sw = tintedSwitch()
             appSwitches.add(info.packageName to sw)
             appCard.addView(switchRow(label, info.packageName, sw))
         }
-        content.addView(appCard)
+        page.addView(appCard)
 
         // Gelismis
-        val advCard = card()
-        advCard.addView(cardTitle("Gelişmiş"))
-        rootSwitch = Switch(this)
+        page.addView(sectionLabel("GELİŞMİŞ"))
+        val advCard = panel()
+        rootSwitch = tintedSwitch()
         advCard.addView(switchRow("Root modu", "VPN yuvası kullanılmaz; iptables yönlendirmesi gerekir (root gerekir)", rootSwitch))
-        content.addView(advCard)
+        page.addView(advCard)
 
         // Alt bilgi
-        content.addView(textView(
+        page.addView(textView(
             "Otomatik başlama: Android Ayarlar > Ağ ve internet > VPN > Geçit > \"Her zaman açık VPN\" seçeneğini açın.",
-            12f, textGray
+            12f, textMuted
         ).apply {
-            setPadding(dp(4), dp(14), dp(4), 0)
+            setPadding(dp(4), dp(18), dp(4), 0)
         })
 
-        page.addView(content)
         val scroll = ScrollView(this)
-        scroll.setBackgroundColor(pageBg)
+        scroll.setBackgroundColor(ink)
+        scroll.isFillViewport = true
         scroll.addView(page)
         return scroll
     }
 
     // --------------------------------------------------------------- ayarlar
 
+    private fun selectStrategy(index: Int) {
+        strategyIndex = index
+        applyStrategyUi()
+    }
+
+    private fun applyStrategyUi() {
+        for (i in strategyRows.indices) {
+            val row = strategyRows[i]
+            val on = i == strategyIndex
+            row.background = if (on) rounded(accent, 10) else null
+            row.setTextColor(if (on) ink else textMuted)
+            row.typeface = Typeface.create("sans-serif", if (on) Typeface.BOLD else Typeface.NORMAL)
+        }
+        strategyDesc.text = strategyDescList[strategyIndex.coerceIn(0, strategyDescList.size - 1)]
+    }
+
     private fun loadSettings() {
         val sp = Prefs.sp(this)
-        val idx = strategyValues.indexOf(sp.getString("strategy", "tlsrec"))
-        strategySpinner.setSelection(if (idx >= 0) idx else 0)
+        val saved = sp.getString("strategy", "tlsrec")
+        strategyIndex = strategies.indexOf(saved).let { if (it >= 0) it else 0 }
+        applyStrategyUi()
         ttlEdit.setText(sp.getInt("fake_ttl", 8).toString())
         dohSwitch.isChecked = sp.getBoolean("doh", true)
         rootSwitch.isChecked = sp.getBoolean("root", false)
@@ -325,7 +388,7 @@ class MainActivity : Activity() {
             if (sw.isChecked) selected.add(pkg)
         }
         sp.edit()
-            .putString("strategy", strategyValues[strategySpinner.selectedItemPosition.coerceIn(0, strategyValues.size - 1)])
+            .putString("strategy", strategies[strategyIndex.coerceIn(0, strategies.size - 1)])
             .putInt("fake_ttl", ttl)
             .putBoolean("doh", dohSwitch.isChecked)
             .putBoolean("root", rootSwitch.isChecked)
@@ -378,7 +441,7 @@ class MainActivity : Activity() {
         val state = Prefs.state(this)
         val err = Prefs.lastError(this)
         val on = state != "off"
-        statusDot.background = rounded(if (on) okGreen else textGray, 6)
+        statusDot.background = rounded(if (on) accent else textMuted, 5)
         if (!on) {
             statusTitle.text = "Kapalı"
             statusSub.text = if (err.isNotEmpty()) "Son hata: $err" else "Başlatmak için dokunun"
@@ -404,7 +467,8 @@ class MainActivity : Activity() {
             statusSub.text = sub
         }
         toggleBtn.text = if (on) "Durdur" else "Başlat"
-        toggleBtn.background = rounded(if (on) dangerRed else accent, 12)
+        toggleBtn.background = if (on) rounded(surface2, 15, danger) else rounded(accent, 15)
+        toggleBtn.setTextColor(if (on) danger else ink)
     }
 
     companion object {

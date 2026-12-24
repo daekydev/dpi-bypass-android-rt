@@ -128,6 +128,17 @@ Ayarlar:
   DNS (UDP/53) ve TCP işlenir.
 - VPN modu IPv4 kullanır; IPv6 üzerinden gelen engeller bu modda kapsanmaz.
 
+## Sürüm 0.4.0 — yeni arayüz ve logo
+
+- **Yeni logo:** koyu zemin üzerinde açık renkli bir kapı kemeri ve içinden
+  yukarı çıkan asit yeşili ok. Degrade ve parlama yok; düz, geometrik çizim.
+- **Yeni ikon:** uyarlanabilir ikon arka planı koyu (`#0D1015`); eski, yuvarlak
+  ve ön plan katmanları `tools/gen_icons.py` ile üretilir.
+- **Yeni arayüz:** koyu, sade tasarım; degrade başlık ve gölgeli kartlar
+  kaldırıldı. Strateji seçimi açılır menü yerine dört parçalı bir seçim
+  çubuğu. Durum paneli, başlat/durdur düğmesi ve bölüm başlıkları yenilendi.
+- Bildirim simgesi yeni logoyla uyumlu.
+
 ## Sürüm 0.3.1 — çökme düzeltmesi
 
 - **DoH köprüsü çökmesi:** Rust motoru `DohBridge.post` çağrısını kendi iş
@@ -202,6 +213,7 @@ app/                 Android uygulaması (Kotlin, bağımlılıksız)
     ConfigJson.kt          Rust'a giden JSON yapılandırma
     Prefs.kt               ayarlar
 scripts/build-android.sh   Rust + Gradle derleme
+tools/gen_icons.py         logo ve ikon üretici (Pillow)
 Cargo.toml, build.gradle.kts, settings.gradle.kts, app/build.gradle.kts
 ```
 
