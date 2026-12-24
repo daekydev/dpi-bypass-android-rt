@@ -1,2 +1,175 @@
-# dpi-bypass-android-rt
-Android application written in RUST that runs a local VPN service to bypass DPI and censorships
+# dpibypass (Android)
+
+Android için **Rust** ile yazılmış, **uygulama bazlı** DPI bypass uygulaması.
+Yerel bir VPN servisi (Android `VpnService`) kullanır; trafiği uzak bir sunucuya
+göndermez, IP adresinizi değiştirmez. Amaç, DPI (derin paket incelemesi) ile
+engellenen Discord, Roblox ve benzeri uygulamalara erişimi açmaktır.
+
+- **Rootsuz mod (varsayılan):** `VpnService` + kullanıcı alanı TCP/IP yığını
+  (`ipstack`) + sıradan soketler üzerinde desync (ByeDPI mantığı). Root gerekmez.
+- **Root modu (isteğe bağlı):** VPN yuvası kullanılmaz. Rust yerel proxy dinler,
+  `iptables`/`ip6tables` REDIRECT kuralları seçili uygulamaların TCP ve UDP/53
+  trafiğini oraya yönlendirir. Başka bir VPN uygulamasıyla birlikte kullanılabilir.
+- **Uygulama bazlı tünel:** Sadece seçtiğiniz uygulamalar (varsayılan: Discord,
+  Roblox) tünele girer. Diğer uygulamalar ve uygulamanın kendisi etkilenmez.
+
+## Nasıl çalışır?
+
+```
+Uygulamalar (Discord, Roblox...)
+        │  sadece secili uygulamalar
+        ▼
+Android VpnService TUN  ──►  Rust: tun::TunDevice + ipstack (kullanici alani TCP/IP)
+                                      │
+                                      ├─ TCP: hedefe bir upstream soket acilir.
+                                      │       Ilk payload (TLS ClientHello) desync
+                                      │       planina gore gonderilir, sonra veri
+                                      │       oldugu gibi aktarilir (proxy yok).
+                                      │
+                                      └─ UDP/53: engelli alan adlari DNS-over-HTTPS
+                                                 ile cozulur (1.1.1.1 / 8.8.8.8),
+                                                 digerleri normal DNS'e gider.
+```
+
+### Desync stratejileri (bağlantının yalnızca ilk paketi değiştirilir)
+
+| Strateji | Ne yapar | Root? |
+| --- | --- | --- |
+| `tlsrec` (varsayılan) | TLS ClientHello'yu SNI'ın ortasından **iki geçerli TLS kaydına** böler. Sunucu bunu kabul eder (TLS standardı); DPI ilk kayıtta yarım SNI görür. | Hayır |
+| `split` | İlk yazmayı SNI ortasından iki TCP parçasına böler (`TCP_NODELAY`). | Hayır |
+| `fake` | Zararsız SNI'lı (`www.microsoft.com`) sahte ClientHello'yu düşük TTL ile gönderir. Sahte paket ağda ölür; aynı bellek sayfası gerçek baytlarla değiştirilir ve TCP yeniden gönderimi gerçek veriyi taşır (ByeDPI'nin Linux sayfa hilesi). | Hayır (Linux/Android) |
+| `none` | Desync yok. | — |
+
+Sadece TLS ClientHello paketleri desync edilir; HTTP ve diğer trafik olduğu gibi
+geçer. DNS, `tlsrec`/`split`/`fake` ile aynı anda çalışır.
+
+### Otomatik aktivasyon
+
+- **Her zaman açık VPN (önerilen, Android'in kendi özelliği):** Ayarlar → Ağ ve
+  internet → VPN → dpibypass → "Her zaman açık VPN" seçeneğini açın. VPN yalnızca
+  seçili uygulamaları kapsadığı için Discord/Roblox açıldığında trafik otomatik
+  olarak bypass'tan geçer; diğer uygulamaların trafiği tunel dışında kalır.
+  İlk başlatmayı uygulamadan bir kez yapmanız gerekir (VPN izni).
+- VPN ayaktayken hedef uygulama kapalıysa o uygulamadan paket gelmediği için
+  işlem yapılmaz; ek yük yoktur.
+
+## Gereksinimler (derleme)
+
+- Rust (https://rustup.rs) ve Android hedefleri:
+  `rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android`
+- `cargo-ndk` (`cargo install cargo-ndk`)
+- Android SDK + NDK (r25 veya üzeri), `ANDROID_HOME` / `ANDROID_NDK_HOME`
+- Gradle 8.x (veya Android Studio ile proje kökünü açın)
+
+## Derleme
+
+```bash
+# 1) Rust kutuphanesini uc ABI icin derle ve jniLibs'e kopyala
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o app/src/main/jniLibs build --release
+
+# 2) APK
+gradle assembleDebug          # veya assembleRelease
+# Cikti: app/build/outputs/apk/debug/app-debug.apk
+
+# Tek komutta ikisi birden:
+./scripts/build-android.sh debug
+```
+
+Android Studio ile: proje kökünü (bu klasörü) açın; Gradle senkronizasyonundan
+önce yukarıdaki `cargo ndk` komutunu çalıştırın. APK'yı telefona kurup uygulamayı
+açın.
+
+### GitHub Actions ile APK
+
+`.github/workflows/android.yml` her push'ta (ve Actions sekmesinden elle
+başlatınca) üç ABI için Rust kütüphanesini derler, `assembleDebug` ve
+`assembleRelease` APK'larını üretir. İndirmek için: Actions → ilgili çalışma →
+Artifacts → `dpibypass-apk`. Debug APK imzalıdır ve doğrudan kurulabilir;
+release APK imzasızdır (Play Store için kendi anahtarınızla imzalayın).
+
+## Kullanım
+
+1. Uygulamayı açın. Strateji `tlsrec` kalsın (çoğu ISS için yeterli).
+2. "Tunellenecek uygulamalar" listesinde Discord / Roblox işaretli gelir.
+   (İlk kurulumda kurulu olanlar otomatik işaretlenir.)
+3. **Başlat**'a basın; Android VPN izni ister, kabul edin.
+4. Discord'u / Roblox'u açın. Durum çubuğunda VPN simgesi görünür; bu trafiğin
+   başka bir sunucuya gitmediği anlamına gelir, IP adresiniz değişmez.
+5. Durdurmak için **Durdur**'a basın.
+
+Ayarlar:
+- **Fake TTL (1-64):** `fake` stratejisinde sahte paketin TTL'i (varsayılan 8;
+  çalışmazsa 3–12 arası deneyin).
+- **DNS-over-HTTPS:** kapatılabilir.
+- **Root modu:** root erişimi varsa VPN yuvası yerine iptables REDIRECT kullanır.
+
+### Strateji seçimi
+
+- Varsayılan `tlsrec` çoğu SNI tabanlı DPI'da çalışır ve gecikme eklemez.
+- Engellenmeye devam ederse sırayla `split`, `fake` (TTL 5–10), tekrar `tlsrec`
+  deneyin. `split` başarısız olursa `tlsrec`, o da olmazsa `fake`.
+- `fake` her bağlantıya ~200 ms'lik TCP yeniden gönderim gecikmesi ekleyebilir;
+  bu yüzden ilk tercih değildir.
+
+## Sınırlar
+
+- Bu araç **DPI tabanlı engelleri** (SNI incelemesi, DNS zehirlenmesi, TCP RST
+  müdahalesi) aşar. Sunucu IP'sinin tamamen kara listeye alındığı IP engellerinde
+  tek başına yeterli olmaz.
+- Sesli sohbet gibi UDP trafiği desync edilmez; sadece DNS (UDP/53) ve TCP
+  işlenir. UDP diğer portlarda olduğu gibi aktarılır.
+- Root modu, cihazın `iptables`/`ip6tables` ve `-m owner` desteğine bağlıdır;
+  bazı ROM'larda `iptables-nft` farkı nedeniyle kural eklenemeyebilir (hata
+  durumunda VPN modunu kullanın).
+- Root modunda engelli olmayan alan adlarının DNS'i `1.1.1.1:53`'e (fallback)
+  iletilir; VPN modunda sorgu, uygulamanın kendi DNS sunucusuna gider.
+- VPN modu aynı anda tek VPN yuvası kullanır; başka bir VPN uygulaması
+  başlatılırsa Android bu servisi durdurur (`onRevoke`).
+
+## Testler
+
+Rust çekirdeği platform bağımsız test edilir (Android'e özel JNI katmanı dahil
+derlenir):
+
+```bash
+cargo test
+```
+
+Kapsam: TLS ClientHello/SNI ayrıştırma, TLS kayıt bölme, SNI yeniden yazma,
+desync planları (`tlsrec`, `split`, `fake`), TCP relay'in uçtan uca çalışması
+(gerçek soketlerle, iki TLS kaydı ve aynı el sıkışma baytları doğrulanır),
+DoH + önbellek, alan adı filtresi, yapılandırma doğrulama, DNS yardımcıları.
+
+## Proje yapısı
+
+```
+src/                 Rust kütüphanesi (libdpibypass.so)
+  lib.rs             modüller + log
+  tls.rs             ClientHello / SNI, rewrite_sni, TLS kayıt bölme
+  desync.rs          tlsrec / split / fake planları + düşük TTL'li gönderim
+  engine.rs          ipstack TCP/UDP akışları, desync uygulama, DoH, istatistik
+  tun.rs             TUN fd için AsyncRead/AsyncWrite
+  dns.rs             DNS sorgu ayrıştırma, TTL, kısaltılmış yanıt
+  config.rs          JSON yapılandırma, alan adı eşleştirme
+  root_proxy.rs      root modu: SO_ORIGINAL_DST + yerel DNS (Linux/Android)
+  jni_bridge.rs      JNI: startVpn / startRoot / stop / stats / DoH köprüsü
+  synth.rs           testler için sentetik ClientHello
+app/                 Android uygulaması (Kotlin, bağımlılıksız)
+  src/main/AndroidManifest.xml
+  src/main/java/dev/dpibypass/
+    MainActivity.kt        arayüz (strateji, uygulama listesi, TTL, DoH, root)
+    BypassVpnService.kt    VpnService + foreground servis + mod yönetimi
+    NativeBridge.kt        Rust JNI bildirimleri
+    DohBridge.kt           HTTPS POST (application/dns-message)
+    RootManager.kt         su + iptables/ip6tables kuralları
+    ConfigJson.kt          Rust'a giden JSON yapılandırma
+    Prefs.kt               ayarlar
+scripts/build-android.sh   Rust + Gradle derleme
+Cargo.toml, build.gradle.kts, settings.gradle.kts, app/build.gradle.kts
+```
+
+## Lisans
+
+Proje kodu MIT. Kullanılan kütüphaneler: `ipstack` (Apache-2.0), `tokio` (MIT),
+`jni` (MIT/Apache-2.0), `libc` (MIT/Apache-2.0), `serde`/`serde_json`
+(MIT/Apache-2.0).

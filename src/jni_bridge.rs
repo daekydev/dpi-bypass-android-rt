@@ -1,0 +1,250 @@
+//! JNI bridge for the Android app (package `dev.dpibypass`).
+//!
+//! Kotlin side (`NativeBridge.kt`):
+//!   @JvmStatic external fun startVpn(fd: Int, configJson: String): Int
+//!   @JvmStatic external fun startRoot(configJson: String, tcpPort: Int, dnsPort: Int): Int
+//!   @JvmStatic external fun stop()
+//!   @JvmStatic external fun stats(): String
+//!   @JvmStatic external fun version(): String
+//!
+//! DoH callback (`DohBridge.kt`):
+//!   @JvmStatic fun post(url: String, query: ByteArray): ByteArray?
+
+use crate::config::Config;
+use crate::engine::{Doh, Shared, Stats};
+use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+use jni::sys::{jboolean, jint, jstring, JNI_FALSE, JNI_TRUE};
+use jni::{JNIEnv, JavaVM};
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex, OnceLock};
+
+struct Running {
+    stop: tokio::sync::watch::Sender<bool>,
+    thread: std::thread::JoinHandle<()>,
+    stats: Arc<Stats>,
+}
+
+fn slot() -> &'static Mutex<Option<Running>> {
+    static SLOT: OnceLock<Mutex<Option<Running>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+fn lock_slot() -> std::sync::MutexGuard<'static, Option<Running>> {
+    slot().lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn stop_engine() {
+    let running = lock_slot().take();
+    if let Some(r) = running {
+        let _ = r.stop.send(true);
+        let _ = r.thread.join();
+    }
+}
+
+struct JniDoh {
+    vm: JavaVM,
+    endpoints: Vec<String>,
+}
+
+impl Doh for JniDoh {
+    fn resolve(&self, query: &[u8]) -> Result<Vec<u8>, String> {
+        let mut env = self
+            .vm
+            .attach_current_thread()
+            .map_err(|e| format!("jni attach: {e}"))?;
+        let mut last = String::from("doh: cevap alinamadi");
+        for ep in &self.endpoints {
+            let url: JString = match env.new_string(ep) {
+                Ok(s) => s,
+                Err(e) => {
+                    last = format!("new_string: {e}");
+                    continue;
+                }
+            };
+            let arr: JByteArray = match env.byte_array_from_slice(query) {
+                Ok(a) => a,
+                Err(e) => {
+                    last = format!("byte_array: {e}");
+                    continue;
+                }
+            };
+            let url_obj: JObject = JObject::from(url);
+            let arr_obj: JObject = JObject::from(arr);
+            let res = env.call_static_method(
+                "dev/dpibypass/DohBridge",
+                "post",
+                "(Ljava/lang/String;[B)[B",
+                &[JValue::Object(&url_obj), JValue::Object(&arr_obj)],
+            );
+            match res {
+                Ok(v) => {
+                    if let Ok(obj) = v.l() {
+                        if !obj.is_null() {
+                            let jarr = JByteArray::from(obj);
+                            match env.convert_byte_array(&jarr) {
+                                Ok(bytes) if bytes.len() >= 12 => return Ok(bytes),
+                                Ok(_) => last = format!("{ep}: yanit cok kisa"),
+                                Err(e) => last = format!("{ep}: {e}"),
+                            }
+                        } else {
+                            last = format!("{ep}: bos yanit");
+                        }
+                    }
+                }
+                Err(e) => last = format!("{ep}: {e}"),
+            }
+        }
+        Err(last)
+    }
+}
+
+fn spawn_engine<F, Fut>(env: &mut JNIEnv, cfg_json: String, make: F) -> jint
+where
+    F: FnOnce(Arc<Shared>, tokio::sync::watch::Receiver<bool>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
+{
+    stop_engine();
+    let cfg = match Config::from_json(&cfg_json) {
+        Ok(c) => c,
+        Err(e) => {
+            crate::log_line(&format!("config hatasi: {e}"));
+            return -1;
+        }
+    };
+    let vm = match env.get_java_vm() {
+        Ok(v) => v,
+        Err(e) => {
+            crate::log_line(&format!("JavaVM alinamadi: {e}"));
+            return -2;
+        }
+    };
+    let doh: Option<Arc<dyn Doh>> = if cfg.doh.enabled {
+        Some(Arc::new(JniDoh {
+            vm,
+            endpoints: cfg.doh.endpoints.clone(),
+        }))
+    } else {
+        None
+    };
+    let shared = match Shared::new(cfg, doh) {
+        Ok(s) => s,
+        Err(e) => {
+            crate::log_line(&format!("config gecersiz: {e}"));
+            return -1;
+        }
+    };
+    let stats = shared.stats.clone();
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let thread = match std::thread::Builder::new()
+        .name("dpibypass".to_string())
+        .spawn(move || {
+            let rt = match tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(e) => {
+                    crate::log_line(&format!("tokio baslatilamadi: {e}"));
+                    return;
+                }
+            };
+            rt.block_on(async move {
+                if let Err(e) = make(shared, rx).await {
+                    crate::log_line(&format!("motor durdu: {e}"));
+                }
+            });
+        }) {
+        Ok(t) => t,
+        Err(e) => {
+            crate::log_line(&format!("thread baslatilamadi: {e}"));
+            return -3;
+        }
+    };
+    *lock_slot() = Some(Running {
+        stop: tx,
+        thread,
+        stats,
+    });
+    0
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_dpibypass_NativeBridge_startVpn(
+    mut env: JNIEnv,
+    _class: JClass,
+    fd: jint,
+    cfg: JString,
+) -> jint {
+    let cfg_json: String = match env.get_string(&cfg) {
+        Ok(s) => s.into(),
+        Err(e) => {
+            crate::log_line(&format!("config string okunamadi: {e}"));
+            return -1;
+        }
+    };
+    spawn_engine(&mut env, cfg_json, move |shared, rx| async move {
+        crate::engine::run_vpn(fd, shared, rx).await
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_dpibypass_NativeBridge_startRoot(
+    mut env: JNIEnv,
+    _class: JClass,
+    cfg: JString,
+    tcp_port: jint,
+    dns_port: jint,
+) -> jint {
+    let cfg_json: String = match env.get_string(&cfg) {
+        Ok(s) => s.into(),
+        Err(e) => {
+            crate::log_line(&format!("config string okunamadi: {e}"));
+            return -1;
+        }
+    };
+    if !(1..=65535).contains(&tcp_port) || !(1..=65535).contains(&dns_port) {
+        return -4;
+    }
+    spawn_engine(&mut env, cfg_json, move |shared, rx| async move {
+        crate::root_proxy::run_root_proxy(shared, tcp_port as u16, dns_port as u16, rx).await
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_dpibypass_NativeBridge_stop(_env: JNIEnv, _class: JClass) {
+    stop_engine();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_dpibypass_NativeBridge_stats(env: JNIEnv, _class: JClass) -> jstring {
+    let json = match lock_slot().as_ref() {
+        Some(r) => r.stats.to_json(),
+        None => {
+            let s = Stats::default();
+            let _ = AtomicU64::new(0);
+            s.to_json()
+        }
+    };
+    match env.new_string(json) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_dpibypass_NativeBridge_version(env: JNIEnv, _class: JClass) -> jstring {
+    match env.new_string(env!("CARGO_PKG_VERSION")) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_dpibypass_NativeBridge_isRunning(_env: JNIEnv, _class: JClass) -> jboolean {
+    if lock_slot().is_some() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
