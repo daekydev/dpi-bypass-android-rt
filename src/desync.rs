@@ -224,7 +224,7 @@ mod sys {
                 libc::IPPROTO_IP,
                 libc::IP_TTL,
                 &v as *const i32 as *const libc::c_void,
-                std::mem::size_of::<i32>() as u32,
+                std::mem::size_of::<i32>() as libc::socklen_t,
             ) == 0
             {
                 ok = true;
@@ -234,7 +234,7 @@ mod sys {
                 libc::IPPROTO_IPV6,
                 libc::IPV6_UNICAST_HOPS,
                 &v as *const i32 as *const libc::c_void,
-                std::mem::size_of::<i32>() as u32,
+                std::mem::size_of::<i32>() as libc::socklen_t,
             ) == 0
             {
                 ok = true;
