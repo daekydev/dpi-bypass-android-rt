@@ -6,7 +6,7 @@ use crate::config::{host_matches, Config};
 use crate::desync::{self, PayloadPlan, Strategy};
 use crate::dns::{self, DnsQuestion};
 use crate::tun::TunDevice;
-use ipstack::{IpStack, IpStackConfig, IpStackStream, IpStackTcpStream, IpStackUdpStream};
+use ipstack::{IpStack, IpStackConfig, IpStackStream, IpStackTcpStream, IpStackUdpStream, TcpConfig};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::os::fd::{AsRawFd, RawFd};
@@ -15,12 +15,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const FIRST_READ_TIMEOUT: Duration = Duration::from_millis(400);
-const DNS_TIMEOUT: Duration = Duration::from_secs(4);
+const DNS_TIMEOUT: Duration = Duration::from_secs(2);
+/// Idle lifetime of a tunneled TCP flow. ipstack closes flows that see no
+/// traffic for `tcp_config.timeout` (default 60 s), which killed idle
+/// websockets (Discord gateway, Roblox realtime) and caused reconnect loops.
+const TCP_FLOW_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// DNS-over-HTTPS resolver. Implemented over JNI by Android's HTTPS stack
 /// (and by a mock in tests).
@@ -226,15 +230,29 @@ pub async fn run_udp_flow(mut udp: IpStackUdpStream, shared: Arc<Shared>) {
     let dst = udp.peer_addr();
     let mut buf = vec![0u8; 65535];
     if dst.port() == 53 {
+        // Answer each DNS query concurrently so slow DoH lookups never block
+        // or drop the other queries of the same flow (A + AAAA + HTTPS).
+        let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         loop {
-            let n = match udp.read(&mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => n,
-            };
-            let query = buf[..n].to_vec();
-            if let Some(answer) = answer_dns(&query, &shared, Some(dst)).await {
-                if udp.write(&answer).await.is_err() {
-                    break;
+            tokio::select! {
+                r = udp.read(&mut buf) => {
+                    let n = match r {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    let query = buf[..n].to_vec();
+                    let sh = shared.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        if let Some(answer) = answer_dns(&query, &sh, Some(dst)).await {
+                            let _ = tx.send(answer);
+                        }
+                    });
+                }
+                Some(answer) = rx.recv() => {
+                    if udp.write(&answer).await.is_err() {
+                        break;
+                    }
                 }
             }
         }
@@ -274,15 +292,29 @@ async fn relay_udp(mut udp: IpStackUdpStream, dst: SocketAddr) {
 /// `plain_dst` is the original query destination; when `None` (root mode) the
 /// configured `fallback_dns` is used instead.
 pub async fn answer_dns(query: &[u8], shared: &Arc<Shared>, plain_dst: Option<SocketAddr>) -> Option<Vec<u8>> {
-    if let Some(q) = dns::parse_query(query) {
-        if shared.doh.is_some() && shared.cfg.doh.enabled && host_matches(&q.name, &shared.domains) {
-            if let Some(ans) = doh_lookup(shared, query, &q).await {
+    let parsed = dns::parse_query(query);
+    let doh_on = shared.doh.is_some() && shared.cfg.doh.enabled;
+    if let Some(q) = parsed.as_ref() {
+        if doh_on && host_matches(&q.name, &shared.domains) {
+            if let Some(ans) = doh_lookup(shared, query, q).await {
                 return Some(ans);
             }
         }
     }
     let target = plain_dst.unwrap_or(shared.fallback_dns);
-    forward_dns_udp(query, target).await
+    if let Some(ans) = forward_dns_udp(query, target).await {
+        return Some(ans);
+    }
+    // Plain DNS failed (blocked port 53 / unreachable resolver): retry the
+    // same question over DoH, whatever the domain is.
+    if doh_on {
+        if let Some(q) = parsed.as_ref() {
+            if let Some(ans) = doh_lookup(shared, query, q).await {
+                return Some(ans);
+            }
+        }
+    }
+    None
 }
 
 async fn doh_lookup(shared: &Arc<Shared>, query: &[u8], q: &DnsQuestion) -> Option<Vec<u8>> {
@@ -348,9 +380,15 @@ async fn forward_dns_udp(query: &[u8], target: SocketAddr) -> Option<Vec<u8>> {
 /// Run the VPN data plane on the TUN file descriptor until `shutdown` turns true.
 pub async fn run_vpn(tun_fd: RawFd, shared: Arc<Shared>, mut shutdown: watch::Receiver<bool>) -> anyhow::Result<()> {
     let dev = TunDevice::from_raw(tun_fd)?;
+        let mut tcp = TcpConfig::default();
+    tcp.timeout = TCP_FLOW_TIMEOUT;
+    tcp.close_wait_timeout = TCP_FLOW_TIMEOUT;
+    tcp.read_buffer_size = 64 * 1024;
+    tcp.max_unacked_bytes = 256 * 1024;
     let mut cfg = IpStackConfig::default();
     let _ = cfg.mtu(1500);
-    cfg.udp_timeout(Duration::from_secs(120));
+    cfg.udp_timeout(Duration::from_secs(300));
+    cfg.with_tcp_config(tcp);
     let mut stack = IpStack::new(cfg, dev);
 
     loop {
@@ -377,14 +415,26 @@ pub async fn run_vpn(tun_fd: RawFd, shared: Arc<Shared>, mut shutdown: watch::Re
                         if dst.port() == 0 {
                             continue;
                         }
+                        // QUIC (UDP/443) cannot be desynced at socket level and
+                        // blocked flows hang until apps time out. Drop it so
+                        // apps fall back to TCP at once.
+                        if dst.port() == 443 {
+                            continue;
+                        }
                         let sh = shared.clone();
                         tokio::spawn(async move {
                             run_udp_flow(udp, sh).await;
                         });
                     }
                     Ok(_) => {}
-                    Err(_) => {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    Err(e) => {
+                        // The accept channel closed: the TUN reader stopped.
+                        // Keep spinning only if the shutdown flag is still off.
+                        if shutdown.has_changed().is_ok() && *shutdown.borrow() {
+                            break;
+                        }
+                        crate::log_line(&format!("tun kabul hatasi: {e}"));
+                        return Err(anyhow::anyhow!("tun okuma durdu: {e}"));
                     }
                 }
             }

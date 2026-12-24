@@ -1,6 +1,7 @@
 package dev.dpibypass
 
 import android.content.Context
+import android.net.ConnectivityManager
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -22,6 +23,23 @@ object ConfigJson {
         "com.roblox.second"     // Roblox (bazi surumler)
     )
 
+    /** Agin gercek DNS sunucusu (varsa); yoksa 1.1.1.1:53. */
+    private fun fallbackDns(ctx: Context): String {
+        try {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return "1.1.1.1:53"
+            val net = cm.activeNetwork ?: return "1.1.1.1:53"
+            val lp = cm.getLinkProperties(net) ?: return "1.1.1.1:53"
+            for (addr in lp.dnsServers) {
+                val host = addr.hostAddress ?: continue
+                if (!host.contains(':')) {
+                    return "$host:53"
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return "1.1.1.1:53"
+    }
+
     fun build(ctx: Context): String {
         val sp = Prefs.sp(ctx)
         val root = JSONObject()
@@ -36,9 +54,9 @@ object ConfigJson {
             JSONObject()
                 .put("enabled", sp.getBoolean("doh", true))
                 .put("endpoints", JSONArray(listOf("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query")))
-                .put("timeout_ms", 4000)
+                .put("timeout_ms", 2500)
         )
-        root.put("fallback_dns", "1.1.1.1:53")
+        root.put("fallback_dns", fallbackDns(ctx))
         return root.toString()
     }
 }

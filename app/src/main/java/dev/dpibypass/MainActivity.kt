@@ -2,6 +2,10 @@ package dev.dpibypass
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -10,27 +14,42 @@ import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
 
 class MainActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
-    private lateinit var statusView: TextView
+    private lateinit var statusDot: View
+    private lateinit var statusTitle: TextView
+    private lateinit var statusSub: TextView
     private lateinit var toggleBtn: Button
-    private lateinit var strategySpinner: android.widget.Spinner
+    private lateinit var strategySpinner: Spinner
     private lateinit var ttlEdit: EditText
-    private lateinit var dohCheck: CheckBox
-    private lateinit var rootCheck: CheckBox
-    private val appChecks = ArrayList<Pair<String, CheckBox>>()
+    private lateinit var dohSwitch: Switch
+    private lateinit var rootSwitch: Switch
+    private val appSwitches = ArrayList<Pair<String, Switch>>()
 
-    private val strategies = arrayOf("tlsrec (onerilen)", "split", "fake (TTL)", "none")
+    private val strategies = arrayOf("tlsrec (önerilen)", "split", "fake (TTL)", "none")
     private val strategyValues = arrayOf("tlsrec", "split", "fake", "none")
+
+    private val accent = Color.parseColor("#5865F2")
+    private val accent2 = Color.parseColor("#7C5CFF")
+    private val okGreen = Color.parseColor("#22C55E")
+    private val dangerRed = Color.parseColor("#EF4444")
+    private val textDark = Color.parseColor("#111827")
+    private val textGray = Color.parseColor("#6B7280")
+    private val cardBg = Color.parseColor("#FFFFFF")
+    private val pageBg = Color.parseColor("#F1F3F8")
+    private val fieldBg = Color.parseColor("#EEF0F6")
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -41,8 +60,13 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try {
+            window.statusBarColor = accent
+        } catch (_: Throwable) {
+        }
         setContentView(buildUi())
         loadSettings()
+        requestNotificationPermission()
         handler.post(ticker)
     }
 
@@ -51,58 +75,171 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), REQ_NOTIF)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ yardimcilar
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun buildUi(): View {
-        val root = LinearLayout(this).apply {
+    private fun rounded(color: Int, radiusDp: Int, strokeColor: Int? = null): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color)
+            cornerRadius = dp(radiusDp).toFloat()
+            if (strokeColor != null) setStroke(dp(1), strokeColor)
+        }
+    }
+
+    private fun gradient(): GradientDrawable {
+        return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(accent, accent2)).apply {
+            cornerRadius = 0f
+        }
+    }
+
+    private fun textView(t: String, size: Float, color: Int, bold: Boolean = false): TextView {
+        return TextView(this).apply {
+            text = t
+            textSize = size
+            setTextColor(color)
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+        }
+    }
+
+    private fun card(): LinearLayout {
+        val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(20), dp(16), dp(24))
+            background = rounded(cardBg, 18)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            elevation = dp(2).toFloat()
+        }
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = dp(14)
+        c.layoutParams = lp
+        return c
+    }
+
+    private fun cardTitle(t: String): TextView {
+        return textView(t, 15f, textDark, bold = true).apply {
+            setPadding(0, 0, 0, dp(10))
+        }
+    }
+
+    private fun fieldLabel(t: String): TextView {
+        return textView(t, 12f, textGray).apply {
+            setPadding(dp(2), dp(8), 0, dp(4))
+        }
+    }
+
+    private fun switchRow(title: String, subtitle: String, sw: Switch): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(textView(title, 14f, textDark))
+                addView(textView(subtitle, 12f, textGray))
+            })
+            addView(sw)
+        }
+    }
+
+    // -------------------------------------------------------------------- UI
+
+    private fun buildUi(): View {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(pageBg)
         }
 
-        root.addView(TextView(this).apply {
-            text = "dpibypass"
-            textSize = 24f
-        })
-        root.addView(TextView(this).apply {
-            text = "Uygulama bazli DPI bypass - yerel VPN, proxy yok, hiz kisiti yok"
-            textSize = 13f
-            setPadding(0, dp(2), 0, dp(12))
-        })
-
-        statusView = TextView(this).apply {
-            textSize = 14f
-            setPadding(0, dp(4), 0, dp(4))
+        // Ust baslik
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = gradient()
+            setPadding(dp(20), dp(28), dp(20), dp(24))
         }
-        root.addView(statusView)
+        header.addView(textView("dpibypass", 28f, Color.WHITE, bold = true))
+        header.addView(textView("Uygulama bazlı DPI bypass · hız limiti yok", 13f, Color.parseColor("#E5E7FF")).apply {
+            setPadding(0, dp(4), 0, 0)
+        })
+        page.addView(header)
 
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), dp(28))
+        }
+
+        // Durum karti
+        val statusCard = card().apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (-dp(14)).toInt() } }
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        statusDot = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(12) }
+            background = rounded(textGray, 6)
+        }
+        statusRow.addView(statusDot)
+        val statusCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        statusTitle = textView("Kapalı", 16f, textDark, bold = true)
+        statusSub = textView("Bağlantı yok", 12f, textGray)
+        statusCol.addView(statusTitle)
+        statusCol.addView(statusSub)
+        statusRow.addView(statusCol)
         toggleBtn = Button(this).apply {
-            text = "Baslat"
+            text = "Başlat"
+            textSize = 14f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = rounded(accent, 12)
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            minWidth = 0
+            minimumWidth = 0
+            stateListAnimator = null
             setOnClickListener { onToggle() }
         }
-        root.addView(toggleBtn)
+        statusRow.addView(toggleBtn)
+        statusCard.addView(statusRow)
+        content.addView(statusCard)
 
-        root.addView(sectionTitle("Strateji"))
-        strategySpinner = android.widget.Spinner(this).apply {
+        // Baglanti ayarlari
+        val netCard = card()
+        netCard.addView(cardTitle("Bağlantı ayarları"))
+        netCard.addView(fieldLabel("Strateji"))
+        strategySpinner = Spinner(this).apply {
             adapter = android.widget.ArrayAdapter(
                 this@MainActivity, android.R.layout.simple_spinner_dropdown_item, strategies
             )
         }
-        root.addView(strategySpinner)
-
-        root.addView(sectionTitle("Fake TTL (1-64)"))
+        netCard.addView(strategySpinner)
+        netCard.addView(fieldLabel("Fake TTL (değer 1–64)"))
         ttlEdit = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setText("8")
+            setTextColor(textDark)
+            background = rounded(fieldBg, 10)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        root.addView(ttlEdit)
+        netCard.addView(ttlEdit)
+        dohSwitch = Switch(this)
+        netCard.addView(switchRow("DNS-over-HTTPS", "Engelli alan adlarını şifreli çöz", dohSwitch))
+        content.addView(netCard)
 
-        dohCheck = CheckBox(this).apply { text = "DNS-over-HTTPS kullan (engelli alan adlari)" }
-        root.addView(dohCheck)
-
-        root.addView(sectionTitle("Tunellenecek uygulamalar"))
-        root.addView(TextView(this).apply {
-            text = "Yalnizca isaretli uygulamalarin trafigi bypass edilir. Diger uygulamalar etkilenmez."
-            textSize = 12f
+        // Uygulamalar
+        val appCard = card()
+        appCard.addView(cardTitle("Tünellenecek uygulamalar"))
+        appCard.addView(textView("Yalnızca açık olan uygulamaların trafiği tunelden geçer. Hiçbiri seçilmezse tüm trafik geçer.", 12f, textGray).apply {
+            setPadding(0, 0, 0, dp(6))
         })
         val pm = packageManager
         val launcher = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -121,49 +258,46 @@ class MainActivity : Activity() {
             } catch (_: Throwable) {
                 info.packageName
             }
-            val cb = CheckBox(this).apply {
-                text = "$label  (${info.packageName})"
-                textSize = 13f
-                tag = info.packageName
-            }
-            appChecks.add(info.packageName to cb)
-            root.addView(cb)
+            val sw = Switch(this)
+            appSwitches.add(info.packageName to sw)
+            appCard.addView(switchRow(label, info.packageName, sw))
         }
+        content.addView(appCard)
 
-        root.addView(sectionTitle("Root modu (istege bagli)"))
-        rootCheck = CheckBox(this).apply {
-            text = "Root modunu kullan (VPN yuvasi kullanilmaz, iptables REDIRECT)"
-        }
-        root.addView(rootCheck)
+        // Gelismis
+        val advCard = card()
+        advCard.addView(cardTitle("Gelişmiş"))
+        rootSwitch = Switch(this)
+        advCard.addView(switchRow("Root modu", "VPN yuvası kullanılmaz; iptables yönlendirmesi gerekir (root gerekir)", rootSwitch))
+        content.addView(advCard)
 
-        root.addView(TextView(this).apply {
-            text = "Ipucu: Otomatik baslama icin Android Ayarlar > Ag ve internet > VPN > dpibypass > 'Her zaman acik VPN' secenegini acin. Sadece isaretli uygulamalar tunelden gecer."
-            textSize = 12f
-            setPadding(0, dp(12), 0, 0)
+        // Alt bilgi
+        content.addView(textView(
+            "Otomatik başlama: Android Ayarlar > Ağ ve internet > VPN > dpibypass > \"Her zaman açık VPN\" seçeneğini açın.",
+            12f, textGray
+        ).apply {
+            setPadding(dp(4), dp(14), dp(4), 0)
         })
 
+        page.addView(content)
         val scroll = ScrollView(this)
-        scroll.addView(root)
+        scroll.setBackgroundColor(pageBg)
+        scroll.addView(page)
         return scroll
     }
 
-    private fun sectionTitle(t: String): TextView = TextView(this).apply {
-        text = t
-        textSize = 15f
-        setPadding(0, dp(16), 0, dp(4))
-        gravity = Gravity.START
-    }
+    // --------------------------------------------------------------- ayarlar
 
     private fun loadSettings() {
         val sp = Prefs.sp(this)
         val idx = strategyValues.indexOf(sp.getString("strategy", "tlsrec"))
         strategySpinner.setSelection(if (idx >= 0) idx else 0)
         ttlEdit.setText(sp.getInt("fake_ttl", 8).toString())
-        dohCheck.isChecked = sp.getBoolean("doh", true)
-        rootCheck.isChecked = sp.getBoolean("root", false)
+        dohSwitch.isChecked = sp.getBoolean("doh", true)
+        rootSwitch.isChecked = sp.getBoolean("root", false)
         val selected = Prefs.selectedPackages(this)
-        for ((pkg, cb) in appChecks) {
-            cb.isChecked = selected.contains(pkg)
+        for ((pkg, sw) in appSwitches) {
+            sw.isChecked = selected.contains(pkg)
         }
     }
 
@@ -171,14 +305,14 @@ class MainActivity : Activity() {
         val sp = Prefs.sp(this)
         val ttl = ttlEdit.text.toString().toIntOrNull()?.coerceIn(1, 64) ?: 8
         val selected = HashSet<String>()
-        for ((pkg, cb) in appChecks) {
-            if (cb.isChecked) selected.add(pkg)
+        for ((pkg, sw) in appSwitches) {
+            if (sw.isChecked) selected.add(pkg)
         }
         sp.edit()
             .putString("strategy", strategyValues[strategySpinner.selectedItemPosition.coerceIn(0, strategyValues.size - 1)])
             .putInt("fake_ttl", ttl)
-            .putBoolean("doh", dohCheck.isChecked)
-            .putBoolean("root", rootCheck.isChecked)
+            .putBoolean("doh", dohSwitch.isChecked)
+            .putBoolean("root", rootSwitch.isChecked)
             .apply()
         Prefs.setSelectedPackages(this, selected)
     }
@@ -191,12 +325,9 @@ class MainActivity : Activity() {
             return
         }
         saveSettings()
-        if (Prefs.selectedPackages(this).isEmpty() && !rootCheck.isChecked) {
-            Toast.makeText(this, "En az bir uygulama secin (veya hicbirini secmeden tum trafigi tunelleyin).", Toast.LENGTH_LONG).show()
-        }
-        if (rootCheck.isChecked) {
+        if (rootSwitch.isChecked) {
             if (!RootManager.hasRoot()) {
-                Toast.makeText(this, "Root erisimi yok. Root modunu kapatip VPN modunu deneyin.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Root erişimi yok. Root modunu kapatıp VPN modunu deneyin.", Toast.LENGTH_LONG).show()
                 return
             }
             startServiceAction(BypassVpnService.ACTION_START_ROOT)
@@ -225,23 +356,43 @@ class MainActivity : Activity() {
         }
     }
 
+    // ----------------------------------------------------------------- durum
+
     private fun refreshStatus() {
         val state = Prefs.state(this)
         val err = Prefs.lastError(this)
-        val stats = try {
-            if (state != "off") NativeBridge.stats() else ""
-        } catch (_: Throwable) {
-            ""
+        val on = state != "off"
+        statusDot.background = rounded(if (on) okGreen else textGray, 6)
+        if (!on) {
+            statusTitle.text = "Kapalı"
+            statusSub.text = if (err.isNotEmpty()) "Son hata: $err" else "Başlatmak için dokunun"
+        } else {
+            statusTitle.text = "Bağlı"
+            var sub = if (state == "root") "Root modu" else "VPN modu"
+            val stats = try {
+                NativeBridge.stats()
+            } catch (_: Throwable) {
+                ""
+            }
+            if (stats.isNotEmpty()) {
+                try {
+                    val j = JSONObject(stats)
+                    val flows = j.optLong("tcp_flows") + j.optLong("udp_flows")
+                    val des = j.optLong("desynced")
+                    val dns = j.optLong("dns_doh") + j.optLong("dns_cache")
+                    sub += " · $flows bağlantı · $des DPI"
+                    if (dns > 0) sub += " · $dns DNS"
+                } catch (_: Throwable) {
+                }
+            }
+            statusSub.text = sub
         }
-        statusView.text = when (state) {
-            "vpn" -> "Durum: CALISIYOR (VPN modu)\n$stats"
-            "root" -> "Durum: CALISIYOR (root modu)\n$stats"
-            else -> "Durum: KAPALI" + if (err.isNotEmpty()) "\nSon hata: $err" else ""
-        }
-        toggleBtn.text = if (state == "off") "Baslat" else "Durdur"
+        toggleBtn.text = if (on) "Durdur" else "Başlat"
+        toggleBtn.background = rounded(if (on) dangerRed else accent, 12)
     }
 
     companion object {
         private const val REQ_VPN = 100
+        private const val REQ_NOTIF = 101
     }
 }

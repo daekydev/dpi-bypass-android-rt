@@ -3,15 +3,20 @@ package dev.dpibypass
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Color
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
+import org.json.JSONObject
 
 /**
- * On planda calisan servis.
+ * On planda calisan servis. Bildirimde baglanti durumunu gosterir.
  *
  *  - VPN modu (root gerekmez): VpnService TUN acar. Sadece secili uygulamalar
  *    tunel icine alinir (addAllowedApplication); uygulamanin kendisi ve diger
@@ -24,49 +29,149 @@ class BypassVpnService : VpnService() {
     companion object {
         const val ACTION_START_VPN = "dev.dpibypass.START_VPN"
         const val ACTION_START_ROOT = "dev.dpibypass.START_ROOT"
+        const val ACTION_STOP = "dev.dpibypass.STOP"
         const val NOTIF_ID = 1001
-        const val CHANNEL_ID = "dpibypass"
+        const val CHANNEL_ID = "dpibypass_status"
         const val ROOT_TCP_PORT = 45678
         const val ROOT_DNS_PORT = 45679
+        private const val ACCENT = 0xFF5865F2.toInt()
     }
 
     private var tun: ParcelFileDescriptor? = null
     private var rootActive = false
     private var appliedRules = false
+    private var mode = "off"
+    private var appCount = 0
+    private var notified = false
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val updater = object : Runnable {
+        override fun run() {
+            updateNotification()
+            handler.postDelayed(this, 2000)
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_STOP -> {
+                Prefs.setState(this, "off")
+                stopSelf()
+                return START_NOT_STICKY
+            }
             ACTION_START_ROOT -> startRootMode()
-            else -> startVpnMode()
+            ACTION_START_VPN -> startVpnMode()
+            else -> {
+                // START_STICKY yeniden baslatmasi (intent null).
+                when (Prefs.state(this)) {
+                    "root" -> startRootMode()
+                    "vpn" -> startVpnMode()
+                    else -> {
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                }
+            }
         }
         return START_STICKY
     }
 
-    // ---------------------------------------------------------------- helpers
+    // ---------------------------------------------------------------- bildirim
 
-    private fun foreground(text: String) {
+    private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "dpibypass", NotificationManager.IMPORTANCE_LOW)
-            )
+            val ch = NotificationChannel(
+                CHANNEL_ID,
+                "Bağlantı durumu",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "DPI bypass açıkken bağlantı durumunu gösterir"
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(ch)
         }
+    }
+
+    private fun buildNotification(text: String): Notification {
+        ensureChannel()
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, BypassVpnService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
             Notification.Builder(this)
         }
-        val notif = builder
-            .setContentTitle("dpibypass")
+        builder
+            .setContentTitle("dpibypass — Bağlı")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ACCENT)
             .setOngoing(true)
-            .build()
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setContentIntent(openIntent)
+            .addAction(Notification.Action.Builder(
+                android.R.drawable.ic_menu_close_clear_cancel, "Durdur", stopIntent
+            ).build())
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        return builder.build()
+    }
+
+    private fun foreground(text: String) {
+        val notif = buildNotification(text)
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIF_ID, notif)
         }
+        notified = true
+    }
+
+    private fun statusLine(): String {
+        val base = if (mode == "root") "Root modu" else "VPN modu"
+        val apps = if (appCount > 0) "$appCount uygulama" else "tüm uygulamalar"
+        var extra = ""
+        try {
+            val j = JSONObject(NativeBridge.stats())
+            val flows = j.optLong("tcp_flows") + j.optLong("udp_flows")
+            val des = j.optLong("desynced")
+            if (flows > 0) extra = " • $flows bağlantı"
+            if (des > 0) extra += " • $des DPI atlatıldı"
+        } catch (_: Throwable) {
+        }
+        return "$base • $apps$extra"
+    }
+
+    private fun updateNotification() {
+        if (!notified || mode == "off") return
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(statusLine()))
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun startUpdater() {
+        handler.removeCallbacks(updater)
+        handler.postDelayed(updater, 1500)
+    }
+
+    private fun stopUpdater() {
+        handler.removeCallbacks(updater)
     }
 
     private fun fail(msg: String) {
@@ -77,6 +182,9 @@ class BypassVpnService : VpnService() {
     }
 
     private fun cleanup() {
+        stopUpdater()
+        mode = "off"
+        notified = false
         try {
             NativeBridge.stop()
         } catch (_: Throwable) {
@@ -102,7 +210,7 @@ class BypassVpnService : VpnService() {
     private fun startVpnMode() {
         try {
             cleanup()
-            foreground("VPN hazirlaniyor...")
+            foreground("Bağlanıyor…")
 
             val selected = Prefs.selectedPackages(this)
             val builder = Builder()
@@ -111,6 +219,10 @@ class BypassVpnService : VpnService() {
                 .addAddress("10.111.222.1", 24)
                 .addRoute("0.0.0.0", 0)
                 .addDnsServer("1.1.1.1")
+            try {
+                builder.setMetered(false)
+            } catch (_: Throwable) {
+            }
             // IPv6 (cihaz/ag desteklemezse yoksayilir).
             try {
                 builder.addAddress("fd00:111:222::1", 64)
@@ -126,7 +238,7 @@ class BypassVpnService : VpnService() {
             // Uygulama bazli tunelleme: sadece secili uygulamalar tunel icine girer.
             var allowedCount = 0
             for (pkg in selected) {
-                if (pkg == packageName) continue // kendimiz tunelin disindayiz
+                if (pkg == packageName) continue
                 try {
                     builder.addAllowedApplication(pkg)
                     allowedCount++
@@ -151,14 +263,17 @@ class BypassVpnService : VpnService() {
                 fail("Motor baslatilamadi (kod $rc)")
                 return
             }
+            mode = "vpn"
+            appCount = allowedCount
             Prefs.setLastError(this, "")
             Prefs.setState(this, "vpn")
             val text = if (allowedCount == 0) {
-                "DPI bypass aktif (tum uygulamalar)"
+                "Tüm uygulamalar tünellendi"
             } else {
-                "DPI bypass aktif ($allowedCount uygulama)"
+                "$allowedCount uygulama tünellendi"
             }
-            foreground(text)
+            foreground("VPN modu • $text")
+            startUpdater()
         } catch (t: Throwable) {
             fail("VPN hatasi: ${t.javaClass.simpleName}: ${t.message ?: ""}")
         }
@@ -169,7 +284,7 @@ class BypassVpnService : VpnService() {
     private fun startRootMode() {
         try {
             cleanup()
-            foreground("Root modu hazirlaniyor...")
+            foreground("Bağlanıyor…")
             if (!RootManager.hasRoot()) {
                 fail("Root erisimi yok (su bulunamadi)")
                 return
@@ -191,9 +306,12 @@ class BypassVpnService : VpnService() {
                 return
             }
             rootActive = true
+            mode = "root"
+            appCount = selected.size
             Prefs.setLastError(this, "")
             Prefs.setState(this, "root")
-            foreground("DPI bypass aktif (root, ${selected.size} uygulama)")
+            foreground("Root modu • ${selected.size} uygulama tünellendi")
+            startUpdater()
         } catch (t: Throwable) {
             fail("Root modu hatasi: ${t.javaClass.simpleName}: ${t.message ?: ""}")
         }

@@ -14,8 +14,8 @@ object DohBridge {
         return try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 3000
-                readTimeout = 4000
+                connectTimeout = 2000
+                readTimeout = 2500
                 doOutput = true
                 useCaches = false
                 instanceFollowRedirects = false
