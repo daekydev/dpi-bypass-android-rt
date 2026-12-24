@@ -295,9 +295,18 @@ pub async fn answer_dns(query: &[u8], shared: &Arc<Shared>, plain_dst: Option<So
     let parsed = dns::parse_query(query);
     let doh_on = shared.doh.is_some() && shared.cfg.doh.enabled;
     if let Some(q) = parsed.as_ref() {
-        if doh_on && host_matches(&q.name, &shared.domains) {
-            if let Some(ans) = doh_lookup(shared, query, q).await {
-                return Some(ans);
+        if host_matches(&q.name, &shared.domains) {
+            // The tunnel carries IPv4 only. Never hand out AAAA for tunneled
+            // domains: IPv6 attempts fail and make apps reconnect in a loop.
+            if q.qtype == 28 {
+                if let Some(ans) = dns::empty_response(query, q) {
+                    return Some(ans);
+                }
+            }
+            if doh_on {
+                if let Some(ans) = doh_lookup(shared, query, q).await {
+                    return Some(ans);
+                }
             }
         }
     }
@@ -415,12 +424,9 @@ pub async fn run_vpn(tun_fd: RawFd, shared: Arc<Shared>, mut shutdown: watch::Re
                         if dst.port() == 0 {
                             continue;
                         }
-                        // QUIC (UDP/443) cannot be desynced at socket level and
-                        // blocked flows hang until apps time out. Drop it so
-                        // apps fall back to TCP at once.
-                        if dst.port() == 443 {
-                            continue;
-                        }
+                        // Relay every UDP flow, including QUIC (UDP/443).
+                        // Dropping it used to stall Roblox/Discord asset loading
+                        // and realtime sessions.
                         let sh = shared.clone();
                         tokio::spawn(async move {
                             run_udp_flow(udp, sh).await;
@@ -694,6 +700,17 @@ mod tests {
         assert!(dns::is_response_to(0x3333, &ans));
         assert_eq!(mock.calls.load(Ordering::Relaxed), 0, "DoH must not be used");
         srv_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn dns_aaaa_for_blocked_domains_is_empty() {
+        let mock = Arc::new(MockDoh { calls: AtomicU64::new(0) });
+        let shared = Shared::new(Config::default(), Some(mock.clone())).unwrap();
+        let q = make_query(0x4444, "roblox.com", 28);
+        let ans = answer_dns(&q, &shared, None).await.expect("empty AAAA answer");
+        assert!(dns::is_response_to(0x4444, &ans));
+        assert_eq!(u16::from_be_bytes([ans[6], ans[7]]), 0, "no AAAA records");
+        assert_eq!(mock.calls.load(Ordering::Relaxed), 0, "no DoH call needed");
     }
 
     #[test]

@@ -154,6 +154,22 @@ pub fn is_response_to(query_id: u16, response: &[u8]) -> bool {
         && response[2] & 0x80 != 0
 }
 
+/// Build an empty NOERROR response for a query (no answer records). Used to
+/// suppress AAAA answers so tunneled apps keep using IPv4.
+pub fn empty_response(query: &[u8], q: &DnsQuestion) -> Option<Vec<u8>> {
+    let qend = question_end(query)?;
+    let mut out = Vec::with_capacity(qend);
+    let mut header = [0u8; 12];
+    header[0..2].copy_from_slice(&q.id.to_be_bytes());
+    // QR=1, RD copied from query, RA=1, RCODE=0 (NOERROR).
+    header[2] = 0x80 | (query[2] & 0x01);
+    header[3] = 0x80;
+    header[4..6].copy_from_slice(&1u16.to_be_bytes()); // QDCOUNT
+    out.extend_from_slice(&header);
+    out.extend_from_slice(&query[12..qend]);
+    Some(out)
+}
+
 /// Rewrite the transaction ID of a cached response.
 pub fn set_id(mut response: Vec<u8>, id: u16) -> Vec<u8> {
     if response.len() >= 2 {
@@ -243,6 +259,18 @@ mod tests {
         msg.extend_from_slice(&4u16.to_be_bytes()); // RDLENGTH
         msg.extend_from_slice(&[1, 2, 3, 4]);
         assert_eq!(min_answer_ttl(&msg), 120);
+    }
+
+    #[test]
+    fn empty_response_answers_question() {
+        let q = make_query(0x7777, "roblox.com", 28);
+        let parsed = parse_query(&q).unwrap();
+        let r = empty_response(&q, &parsed).expect("empty answer");
+        assert!(is_response_to(0x7777, &r));
+        assert_eq!(r[3] & 0x0f, 0, "NOERROR");
+        assert_eq!(u16::from_be_bytes([r[4], r[5]]), 1, "QDCOUNT");
+        assert_eq!(u16::from_be_bytes([r[6], r[7]]), 0, "ANCOUNT=0");
+        assert_eq!(&r[12..], &q[12..]);
     }
 
     #[test]

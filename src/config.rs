@@ -11,7 +11,8 @@ pub const DEFAULT_DOMAINS: &[&str] = &[
     "discordmerch.com", "discordactivities.com", "discordsays.com", "discord.gift",
     "discord.design", "discordpartygames.com", "dis.gd",
     "roblox.com", "rbx.com", "rbxcdn.com", "rbxfiles.com", "robloxlabs.com",
-    "rbxtrk.com", "roblox.help", "roblox-ads.com", "rbxia.com",
+    "rbxtrk.com", "roblox.help", "roblox-ads.com", "rbxia.com", "rbxinfra.net",
+    "rbxinfra.com", "roblox.com.tr",
 ];
 
 fn default_true() -> bool {

@@ -43,13 +43,27 @@ class BypassVpnService : VpnService() {
     private var mode = "off"
     private var appCount = 0
     private var notified = false
+    private var lastRestart = 0L
 
     private val handler = Handler(Looper.getMainLooper())
     private val updater = object : Runnable {
         override fun run() {
+            if (mode != "off" && !engineAlive()) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastRestart > 4000) {
+                    lastRestart = now
+                    if (mode == "root") startRootMode() else startVpnMode()
+                }
+            }
             updateNotification()
             handler.postDelayed(this, 2000)
         }
+    }
+
+    private fun engineAlive(): Boolean = try {
+        NativeBridge.isRunning()
+    } catch (_: Throwable) {
+        false
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -114,7 +128,7 @@ class BypassVpnService : VpnService() {
             Notification.Builder(this)
         }
         builder
-            .setContentTitle("dpibypass — Bağlı")
+            .setContentTitle("Geçit — Bağlı")
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(ACCENT)
@@ -143,7 +157,7 @@ class BypassVpnService : VpnService() {
     }
 
     private fun statusLine(): String {
-        val base = if (mode == "root") "Root modu" else "VPN modu"
+        val base = if (mode == "root") "Root modu" else "VPN bağlı"
         val apps = if (appCount > 0) "$appCount uygulama" else "tüm uygulamalar"
         var extra = ""
         try {
@@ -212,38 +226,40 @@ class BypassVpnService : VpnService() {
             cleanup()
             foreground("Bağlanıyor…")
 
-            val selected = Prefs.selectedPackages(this)
+            val selected = Prefs.selectedPackages(this).filter { it != packageName }
             val builder = Builder()
-                .setSession("dpibypass")
+                .setSession("Geçit")
                 .setMtu(1500)
                 .addAddress("10.111.222.1", 24)
                 .addRoute("0.0.0.0", 0)
-                .addDnsServer("1.1.1.1")
+            // Tunnel DNS: the phone's own resolver. All other queries are
+            // forwarded to it by the engine (listed domains use DoH).
+            builder.addDnsServer(ConfigJson.systemDnsV4(this) ?: "1.1.1.1")
             try {
                 builder.setMetered(false)
             } catch (_: Throwable) {
             }
-            // IPv6 (cihaz/ag desteklemezse yoksayilir).
-            try {
-                builder.addAddress("fd00:111:222::1", 64)
-                builder.addRoute("::", 0)
-                builder.addDnsServer("2606:4700:4700::1111")
-            } catch (_: Throwable) {
-            }
-            // Kendi trafigimiz (upstream soketler, DoH) tunelin disinda kalsin.
-            try {
-                builder.addDisallowedApplication(packageName)
-            } catch (_: Throwable) {
-            }
-            // Uygulama bazli tunelleme: sadece secili uygulamalar tunel icine girer.
+            // IPv4 only. An IPv6 route inside the tunnel made apps try IPv6
+            // over networks without IPv6 and broke Roblox connections.
+            //
+            // App-based tunneling: Android does not allow mixing an allowed
+            // list with a disallowed list, so use one or the other. With an
+            // allowed list our own traffic is outside the tunnel already.
             var allowedCount = 0
             for (pkg in selected) {
-                if (pkg == packageName) continue
                 try {
                     builder.addAllowedApplication(pkg)
                     allowedCount++
                 } catch (_: Throwable) {
                     // paket kurulu degil
+                }
+            }
+            if (allowedCount == 0) {
+                // No app selected: tunnel everything except ourselves
+                // (upstream sockets and DoH must stay outside).
+                try {
+                    builder.addDisallowedApplication(packageName)
+                } catch (_: Throwable) {
                 }
             }
 
@@ -272,7 +288,7 @@ class BypassVpnService : VpnService() {
             } else {
                 "$allowedCount uygulama tünellendi"
             }
-            foreground("VPN modu • $text")
+            foreground("VPN bağlı • $text")
             startUpdater()
         } catch (t: Throwable) {
             fail("VPN hatasi: ${t.javaClass.simpleName}: ${t.message ?: ""}")

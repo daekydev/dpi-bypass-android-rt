@@ -1,6 +1,9 @@
-# dpibypass (Android)
+# Geçit — Android DPI bypass (dpibypass)
 
 Android için **Rust** ile yazılmış, **uygulama bazlı** DPI bypass uygulaması.
+Uygulamanın adı **Geçit**'tir (paket adı `dev.dpibypass`, yerel kütüphane
+`libdpibypass.so`). Logosu: kalkan içinde yukarı ok, mavi–mor degrade.
+
 Yerel bir VPN servisi (Android `VpnService`) kullanır; trafiği uzak bir sunucuya
 göndermez, IP adresinizi değiştirmez. Amaç, DPI (derin paket incelemesi) ile
 engellenen Discord, Roblox ve benzeri uygulamalara erişimi açmaktır.
@@ -26,10 +29,15 @@ Android VpnService TUN  ──►  Rust: tun::TunDevice + ipstack (kullanici ala
                                       │       planina gore gonderilir, sonra veri
                                       │       oldugu gibi aktarilir (proxy yok).
                                       │
-                                      └─ UDP/53: engelli alan adlari DNS-over-HTTPS
-                                                 ile cozulur (1.1.1.1 / 8.8.8.8),
-                                                 digerleri normal DNS'e gider.
+                                      └─ UDP: tum UDP akislari (QUIC dahil) aktarilir.
+                                         UDP/53: engelli alan adlari DNS-over-HTTPS
+                                         ile cozulur (1.1.1.1 / 8.8.8.8),
+                                         digerleri telefonun kendi DNS'ine gider.
 ```
+
+TUNEL yalnizca **IPv4** tasir. Engelli alan adlarinin AAAA (IPv6) sorgularina
+bos yanit donulur; boylece uygulamalar IPv6'ya sapip baglanti dongusune girmez.
+Desync yalnizca listedeki alan adlarinin SNI'ina uygulanir (`domain_only`).
 
 ### Desync stratejileri (bağlantının yalnızca ilk paketi değiştirilir)
 
@@ -46,7 +54,7 @@ geçer. DNS, `tlsrec`/`split`/`fake` ile aynı anda çalışır.
 ### Otomatik aktivasyon
 
 - **Her zaman açık VPN (önerilen, Android'in kendi özelliği):** Ayarlar → Ağ ve
-  internet → VPN → dpibypass → "Her zaman açık VPN" seçeneğini açın. VPN yalnızca
+  internet → VPN → Geçit → "Her zaman açık VPN" seçeneğini açın. VPN yalnızca
   seçili uygulamaları kapsadığı için Discord/Roblox açıldığında trafik otomatik
   olarak bypass'tan geçer; diğer uygulamaların trafiği tunel dışında kalır.
   İlk başlatmayı uygulamadan bir kez yapmanız gerekir (VPN izni).
@@ -116,8 +124,25 @@ Ayarlar:
 - Bu araç **DPI tabanlı engelleri** (SNI incelemesi, DNS zehirlenmesi, TCP RST
   müdahalesi) aşar. Sunucu IP'sinin tamamen kara listeye alındığı IP engellerinde
   tek başına yeterli olmaz.
-- Sesli sohbet gibi UDP trafiği desync edilmez; sadece DNS (UDP/53) ve TCP
-  işlenir. UDP diğer portlarda olduğu gibi aktarılır.
+-   Sesli sohbet ve oyun trafiği gibi UDP desync edilmez; olduğu gibi aktarılır.
+  DNS (UDP/53) ve TCP işlenir.
+- VPN modu IPv4 kullanır; IPv6 üzerinden gelen engeller bu modda kapsanmaz.
+
+## Sürüm 0.3.0 — kararlılık düzeltmeleri
+
+- Uygulama seçimi düzeltildi: Android izin verilen ve yasaklanan uygulama
+  listelerini birlikte kabul etmez; önceki sürümde `addAllowedApplication`
+  sessizce hata veriyor ve tüm trafik tünelleniyordu.
+- Sanal IPv6 rotası kaldırıldı, engelli alan adlarında AAAA yanıtları
+  bastırılıyor (Roblox'ta IPv6 kaynaklı kopma döngüsü).
+- UDP/443 (QUIC) artık atılmıyor, aktarılıyor; Roblox/Discord varlık yüklemesi
+  takılmıyor.
+- DNS: tünel DNS'i telefonun kendi çözümleyicisi; engelli alan adları DoH.
+- Desync yalnızca listedeki alan adlarına uygulanıyor; listede olmayan TLS
+  bağlantıları bozulmuyor.
+- Motor izleme (watchdog): Rust motoru beklenmedik şekilde durursa servis
+  bağlantıyı 4 saniye içinde kendisi yeniden başlatır. Rust panikleri artık
+  tüm uygulamayı kapatmıyor (`panic = "abort"` kaldırıldı).
 - Root modu, cihazın `iptables`/`ip6tables` ve `-m owner` desteğine bağlıdır;
   bazı ROM'larda `iptables-nft` farkı nedeniyle kural eklenemeyebilir (hata
   durumunda VPN modunu kullanın).

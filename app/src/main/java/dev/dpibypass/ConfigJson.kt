@@ -14,7 +14,8 @@ object ConfigJson {
         "discordmerch.com", "discordactivities.com", "discordsays.com", "discord.gift",
         "discord.design", "discordpartygames.com", "dis.gd",
         "roblox.com", "rbx.com", "rbxcdn.com", "rbxfiles.com", "robloxlabs.com",
-        "rbxtrk.com", "roblox.help", "roblox-ads.com", "rbxia.com"
+        "rbxtrk.com", "roblox.help", "roblox-ads.com", "rbxia.com", "rbxinfra.net",
+        "rbxinfra.com", "roblox.com.tr"
     )
 
     val DEFAULT_APPS = listOf(
@@ -23,22 +24,25 @@ object ConfigJson {
         "com.roblox.second"     // Roblox (bazi surumler)
     )
 
-    /** Agin gercek DNS sunucusu (varsa); yoksa 1.1.1.1:53. */
-    private fun fallbackDns(ctx: Context): String {
+    /** Agin gercek IPv4 DNS sunucusu (varsa). */
+    fun systemDnsV4(ctx: Context): String? {
         try {
-            val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return "1.1.1.1:53"
-            val net = cm.activeNetwork ?: return "1.1.1.1:53"
-            val lp = cm.getLinkProperties(net) ?: return "1.1.1.1:53"
+            val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return null
+            val net = cm.activeNetwork ?: return null
+            val lp = cm.getLinkProperties(net) ?: return null
             for (addr in lp.dnsServers) {
                 val host = addr.hostAddress ?: continue
                 if (!host.contains(':')) {
-                    return "$host:53"
+                    return host
                 }
             }
         } catch (_: Throwable) {
         }
-        return "1.1.1.1:53"
+        return null
     }
+
+    /** Agin gercek DNS sunucusu (varsa); yoksa 1.1.1.1:53. */
+    private fun fallbackDns(ctx: Context): String = "${systemDnsV4(ctx) ?: "1.1.1.1"}:53"
 
     fun build(ctx: Context): String {
         val sp = Prefs.sp(ctx)
@@ -47,7 +51,7 @@ object ConfigJson {
         root.put("fake_ttl", sp.getInt("fake_ttl", 8))
         root.put("fake_sni", "www.microsoft.com")
         root.put("split", "middle")
-        root.put("domain_only", false)
+        root.put("domain_only", true)
         root.put("domains", JSONArray(DEFAULT_DOMAINS))
         root.put(
             "doh",

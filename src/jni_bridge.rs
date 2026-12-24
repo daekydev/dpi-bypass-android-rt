@@ -15,13 +15,15 @@ use crate::engine::{Doh, Shared, Stats};
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jstring, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 struct Running {
     stop: tokio::sync::watch::Sender<bool>,
     thread: std::thread::JoinHandle<()>,
     stats: Arc<Stats>,
+    /// False once the engine thread has exited (TUN closed, error, ...).
+    alive: Arc<AtomicBool>,
 }
 
 fn slot() -> &'static Mutex<Option<Running>> {
@@ -135,6 +137,8 @@ where
     };
     let stats = shared.stats.clone();
     let (tx, rx) = tokio::sync::watch::channel(false);
+    let alive = Arc::new(AtomicBool::new(true));
+    let alive_thread = alive.clone();
     let thread = match std::thread::Builder::new()
         .name("dpibypass".to_string())
         .spawn(move || {
@@ -146,6 +150,7 @@ where
                 Ok(rt) => rt,
                 Err(e) => {
                     crate::log_line(&format!("tokio baslatilamadi: {e}"));
+                    alive_thread.store(false, Ordering::SeqCst);
                     return;
                 }
             };
@@ -154,6 +159,7 @@ where
                     crate::log_line(&format!("motor durdu: {e}"));
                 }
             });
+            alive_thread.store(false, Ordering::SeqCst);
         }) {
         Ok(t) => t,
         Err(e) => {
@@ -165,6 +171,7 @@ where
         stop: tx,
         thread,
         stats,
+        alive,
     });
     0
 }
@@ -242,7 +249,10 @@ pub extern "system" fn Java_dev_dpibypass_NativeBridge_version(env: JNIEnv, _cla
 
 #[no_mangle]
 pub extern "system" fn Java_dev_dpibypass_NativeBridge_isRunning(_env: JNIEnv, _class: JClass) -> jboolean {
-    if lock_slot().is_some() {
+    let running = lock_slot()
+        .as_ref()
+        .is_some_and(|r| r.alive.load(Ordering::SeqCst));
+    if running {
         JNI_TRUE
     } else {
         JNI_FALSE

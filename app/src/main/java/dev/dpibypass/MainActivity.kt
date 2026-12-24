@@ -165,10 +165,26 @@ class MainActivity : Activity() {
             background = gradient()
             setPadding(dp(20), dp(28), dp(20), dp(24))
         }
-        header.addView(textView("dpibypass", 28f, Color.WHITE, bold = true))
-        header.addView(textView("Uygulama bazlı DPI bypass · hız limiti yok", 13f, Color.parseColor("#E5E7FF")).apply {
-            setPadding(0, dp(4), 0, 0)
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logo = android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.ic_logo)
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(12) }
+            adjustViewBounds = true
+        }
+        headerRow.addView(logo)
+        val headerCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        headerCol.addView(textView("Geçit", 28f, Color.WHITE, bold = true))
+        headerCol.addView(textView("Uygulama bazlı DPI bypass · hız limiti yok", 13f, Color.parseColor("#E5E7FF")).apply {
+            setPadding(0, dp(2), 0, 0)
         })
+        headerRow.addView(headerCol)
+        header.addView(headerRow)
         page.addView(header)
 
         val content = LinearLayout(this).apply {
@@ -273,7 +289,7 @@ class MainActivity : Activity() {
 
         // Alt bilgi
         content.addView(textView(
-            "Otomatik başlama: Android Ayarlar > Ağ ve internet > VPN > dpibypass > \"Her zaman açık VPN\" seçeneğini açın.",
+            "Otomatik başlama: Android Ayarlar > Ağ ve internet > VPN > Geçit > \"Her zaman açık VPN\" seçeneğini açın.",
             12f, textGray
         ).apply {
             setPadding(dp(4), dp(14), dp(4), 0)
