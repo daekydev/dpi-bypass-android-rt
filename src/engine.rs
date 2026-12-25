@@ -228,7 +228,9 @@ async fn send_first_payload(upstream: &mut TcpStream, payload: &[u8], shared: &A
 pub async fn run_udp_flow(mut udp: IpStackUdpStream, shared: Arc<Shared>) {
     shared.stats.udp_flows.fetch_add(1, Ordering::Relaxed);
     let dst = udp.peer_addr();
-    let mut buf = vec![0u8; 65535];
+    // DNS paketleri 4 KiB'in altinda kalir; akis basina 64 KiB ayirmak yerine
+    // kucuk tampon bellek kullanimini ciddi azaltir.
+    let mut buf = if dst.port() == 53 { vec![0u8; 4096] } else { vec![0u8; 2048] };
     if dst.port() == 53 {
         // Answer each DNS query concurrently so slow DoH lookups never block
         // or drop the other queries of the same flow (A + AAAA + HTTPS).
@@ -272,8 +274,8 @@ async fn relay_udp(mut udp: IpStackUdpStream, dst: SocketAddr) {
     if sock.connect(dst).await.is_err() {
         return;
     }
-    let mut a = vec![0u8; 65535];
-    let mut b = vec![0u8; 65535];
+    let mut a = vec![0u8; 2048];
+    let mut b = vec![0u8; 2048];
     loop {
         tokio::select! {
             r = udp.read(&mut a) => match r {
@@ -375,7 +377,7 @@ async fn forward_dns_udp(query: &[u8], target: SocketAddr) -> Option<Vec<u8>> {
     let sock = UdpSocket::bind(bind).await.ok()?;
     sock.connect(target).await.ok()?;
     sock.send(query).await.ok()?;
-    let mut buf = vec![0u8; 65535];
+    let mut buf = vec![0u8; 4096];
     match timeout(DNS_TIMEOUT, sock.recv(&mut buf)).await {
         Ok(Ok(n)) => Some(buf[..n].to_vec()),
         _ => None,

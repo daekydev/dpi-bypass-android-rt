@@ -9,15 +9,26 @@ import java.util.concurrent.TimeUnit
  */
 object RootManager {
 
+    // `su` bir surec baslatir; sonucu kisa sure onbellekte tutarak
+    // otomatik baglanma gibi sik cagrilarda surec maliyetini onler.
+    @Volatile private var cachedRoot = false
+    @Volatile private var cachedAt = 0L
+    private const val ROOT_CACHE_MS = 30_000L
+
     fun hasRoot(): Boolean {
-        return try {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (cachedAt != 0L && now - cachedAt < ROOT_CACHE_MS) return cachedRoot
+        val ok = try {
             val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "id"))
-            val ok = p.waitFor(3, TimeUnit.SECONDS) && p.exitValue() == 0
+            val r = p.waitFor(3, TimeUnit.SECONDS) && p.exitValue() == 0
             p.inputStream.close(); p.errorStream.close()
-            ok
+            r
         } catch (_: Throwable) {
             false
         }
+        cachedRoot = ok
+        cachedAt = now
+        return ok
     }
 
     private fun uids(ctx: Context, packages: Set<String>): List<Int> {

@@ -11,8 +11,8 @@ android {
         applicationId = "dev.dpibypass"
         minSdk = 24
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.4.3"
+        versionCode = 9
+        versionName = "0.4.4"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }

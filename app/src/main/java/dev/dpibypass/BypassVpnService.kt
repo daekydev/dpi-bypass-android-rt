@@ -44,19 +44,23 @@ class BypassVpnService : VpnService() {
     private var appCount = 0
     private var notified = false
     private var lastRestart = 0L
+    private var channelReady = false
+    private var lastNotifLine = ""
+    private var openIntent: PendingIntent? = null
+    private var stopIntent: PendingIntent? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val updater = object : Runnable {
         override fun run() {
             if (mode != "off" && !engineAlive()) {
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastRestart > 4000) {
+                if (now - lastRestart > 5000) {
                     lastRestart = now
                     if (mode == "root") startRootMode() else startVpnMode()
                 }
             }
             updateNotification()
-            handler.postDelayed(this, 2000)
+            handler.postDelayed(this, 5000)
         }
     }
 
@@ -94,35 +98,35 @@ class BypassVpnService : VpnService() {
     // ---------------------------------------------------------------- bildirim
 
     private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val nm = getSystemService(NotificationManager::class.java)
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "Bağlantı durumu",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "DPI bypass açıkken bağlantı durumunu gösterir"
-                setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-            nm.createNotificationChannel(ch)
+        if (channelReady || Build.VERSION.SDK_INT < 26) return
+        val nm = getSystemService(NotificationManager::class.java)
+        val ch = NotificationChannel(
+            CHANNEL_ID,
+            "Bağlantı durumu",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "DPI bypass açıkken bağlantı durumunu gösterir"
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
+        nm.createNotificationChannel(ch)
+        channelReady = true
     }
 
     private fun buildNotification(text: String): Notification {
         ensureChannel()
-        val openIntent = PendingIntent.getActivity(
+        val open = openIntent ?: PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val stopIntent = PendingIntent.getService(
+        ).also { openIntent = it }
+        val stop = stopIntent ?: PendingIntent.getService(
             this,
             1,
             Intent(this, BypassVpnService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        ).also { stopIntent = it }
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
@@ -137,9 +141,9 @@ class BypassVpnService : VpnService() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_SERVICE)
-            .setContentIntent(openIntent)
+            .setContentIntent(open)
             .addAction(Notification.Action.Builder(
-                android.R.drawable.ic_menu_close_clear_cancel, "Durdur", stopIntent
+                android.R.drawable.ic_menu_close_clear_cancel, "Durdur", stop
             ).build())
         if (Build.VERSION.SDK_INT >= 31) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
@@ -174,8 +178,13 @@ class BypassVpnService : VpnService() {
 
     private fun updateNotification() {
         if (!notified || mode == "off") return
+        // Metin degismediyse sistem bildirimini yeniden cizdirmeyiz; bu, boşta
+        // duran baglantida pil ve uyandirma maliyetini sifira indirir.
+        val line = statusLine()
+        if (line == lastNotifLine) return
         try {
-            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(statusLine()))
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(line))
+            lastNotifLine = line
         } catch (_: Throwable) {
         }
     }
@@ -200,6 +209,7 @@ class BypassVpnService : VpnService() {
         stopUpdater()
         mode = "off"
         notified = false
+        lastNotifLine = ""
         // Remove the notification first so the user sees the stop at once.
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)

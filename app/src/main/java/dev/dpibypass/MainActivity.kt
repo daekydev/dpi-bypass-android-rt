@@ -41,6 +41,14 @@ class MainActivity : Activity() {
     private var loading = false
     private val appSwitches = ArrayList<Pair<String, Switch>>()
     private var strategyIndex = 0
+    private var statusOn = false
+    private var lastTitle = ""
+    private var lastSub = ""
+    private var accessEnabled = false
+    private lateinit var dotOff: GradientDrawable
+    private lateinit var dotOn: GradientDrawable
+    private lateinit var btnStart: GradientDrawable
+    private lateinit var btnStop: GradientDrawable
 
     private val strategies = arrayOf("tlsrec", "split", "fake", "none")
     private val strategyDescList = arrayOf(
@@ -85,19 +93,32 @@ class MainActivity : Activity() {
             }
         } catch (_: Throwable) {
         }
+        dotOff = rounded(textMuted, 5)
+        dotOn = rounded(accent, 5)
+        btnStart = rounded(accent, 15)
+        btnStop = rounded(surface2, 15, danger)
         setContentView(buildUi())
         loadSettings()
         requestNotificationPermission()
-        handler.post(ticker)
     }
 
     override fun onResume() {
         super.onResume()
+        // Erisilebilirlik durumu her saniye sorgulanmaz; ekran acilinca bir kez.
+        accessEnabled = AutoConnect.isEnabled(this)
         if (::autoSwitch.isInitialized) {
             loading = true
             autoSwitch.isChecked = Prefs.autoConnect(this)
             loading = false
         }
+        // Durum yenileme yalnizca ekran gorunurken calisir.
+        handler.removeCallbacks(ticker)
+        ticker.run()
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(ticker)
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -231,7 +252,7 @@ class MainActivity : Activity() {
         }
         statusDot = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply { marginEnd = dp(8) }
-            background = rounded(textMuted, 5)
+            background = dotOff
         }
         statusTop.addView(statusDot)
         statusTop.addView(textView("DURUM", 11.5f, textMuted, bold = true).apply { letterSpacing = 0.16f })
@@ -247,7 +268,7 @@ class MainActivity : Activity() {
         statusCard.addView(statusSub)
         toggleBtn = textView("Başlat", 16f, Color.WHITE, bold = true).apply {
             gravity = Gravity.CENTER
-            background = rounded(accent, 15)
+            background = btnStart
             setPadding(dp(18), dp(15), dp(18), dp(15))
             isClickable = true
             isFocusable = true
@@ -340,7 +361,7 @@ class MainActivity : Activity() {
         autoSwitch.setOnCheckedChangeListener { _, checked ->
             if (loading) return@setOnCheckedChangeListener
             Prefs.setAutoConnect(this, checked)
-            if (checked && !AutoConnect.isEnabled(this)) {
+            if (checked && !accessEnabled) {
                 Toast.makeText(this, "Geçit'i erişilebilirlik ayarlarından açın.", Toast.LENGTH_LONG).show()
                 AutoConnect.openSettings(this)
             }
@@ -476,17 +497,27 @@ class MainActivity : Activity() {
         val state = Prefs.state(this)
         val err = Prefs.lastError(this)
         val on = state != "off"
-        statusDot.background = rounded(if (on) accent else textMuted, 5)
+        // Gorseller ve yazi stilleri onbellekten gelir; her saniye yeniden
+        // olusturulmaz. Degismeyen metinler de yeniden yazilmaz.
+        if (on != statusOn) {
+            statusOn = on
+            statusDot.background = if (on) dotOn else dotOff
+            toggleBtn.background = if (on) btnStop else btnStart
+            toggleBtn.setTextColor(if (on) danger else Color.WHITE)
+            toggleBtn.text = if (on) "Durdur" else "Başlat"
+        }
+        val title: String
+        val sub: String
         if (!on) {
-            statusTitle.text = "Kapalı"
-            statusSub.text = when {
+            title = "Kapalı"
+            sub = when {
                 err.isNotEmpty() -> "Son hata: $err"
-                Prefs.autoConnect(this) && AutoConnect.isEnabled(this) -> "Seçili uygulama açılınca bağlanır"
+                Prefs.autoConnect(this) && accessEnabled -> "Seçili uygulama açılınca bağlanır"
                 else -> "Başlatmak için dokunun"
             }
         } else {
-            statusTitle.text = "Bağlı"
-            var sub = if (state == "root") "Root modu" else "VPN modu"
+            title = "Bağlı"
+            var s = if (state == "root") "Root modu" else "VPN modu"
             val stats = try {
                 NativeBridge.stats()
             } catch (_: Throwable) {
@@ -498,16 +529,21 @@ class MainActivity : Activity() {
                     val flows = j.optLong("tcp_flows") + j.optLong("udp_flows")
                     val des = j.optLong("desynced")
                     val dns = j.optLong("dns_doh") + j.optLong("dns_cache")
-                    sub += " · $flows bağlantı · $des DPI"
-                    if (dns > 0) sub += " · $dns DNS"
+                    s += " · $flows bağlantı · $des DPI"
+                    if (dns > 0) s += " · $dns DNS"
                 } catch (_: Throwable) {
                 }
             }
-            statusSub.text = sub
+            sub = s
         }
-        toggleBtn.text = if (on) "Durdur" else "Başlat"
-        toggleBtn.background = if (on) rounded(surface2, 15, danger) else rounded(accent, 15)
-        toggleBtn.setTextColor(if (on) danger else Color.WHITE)
+        if (title != lastTitle) {
+            statusTitle.text = title
+            lastTitle = title
+        }
+        if (sub != lastSub) {
+            statusSub.text = sub
+            lastSub = sub
+        }
     }
 
     companion object {

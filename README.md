@@ -128,6 +128,23 @@ Ayarlar:
   DNS (UDP/53) ve TCP işlenir.
 - VPN modu IPv4 kullanır; IPv6 üzerinden gelen engeller bu modda kapsanmaz.
 
+## Sürüm 0.4.4 — pil ve kaynak optimizasyonu
+
+- **Erişilebilirlik servisi:** ayarlar ve seçili uygulama listesi her pencere
+  olayında okunmaz; servis açılırken bir kez okunur, ayar değişince güncellenir.
+  Olay başına yalnızca birkaç bellek karşılaştırması yapılır. `su` ile root
+  denetimi 30 saniye önbellekte tutulur.
+- **Ana ekran:** durum yenileme yalnızca uygulama ön plandayken çalışır (arka
+  planda tamamen durur). Renkli göstergeler ve düğme artık her saniye yeniden
+  oluşturulmaz; değişmeyen metinler yeniden yazılmaz. Erişilebilirlik durumu her
+  saniye yerine ekran her açıldığında bir kez sorgulanır.
+- **VPN servisi:** bildirim 2 saniyede bir değil, yalnızca metin değiştiğinde
+  güncellenir (boşta hiç güncellenmez) ve 5 saniyede bir denetlenir. Bildirim
+  kanalı ve yönlendirme niyetleri bir kez oluşturulur.
+- **Rust motoru:** tek iş parçacıklı çalışma zamanı, en fazla 4 yardımcı
+  parçacık; UDP tamponları 64 KiB yerine 2–4 KiB ( akış başına bellek ~30 kat
+  azalır); yayın derlemesinde `panic = "abort"`.
+
 ## Sürüm 0.4.3 — otomatik bağlanma
 
 - **Otomatik bağlan:** UYGULAMALAR panelindeki yeni anahtar. Açıkken seçili

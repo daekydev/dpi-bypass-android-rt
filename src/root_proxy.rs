@@ -70,7 +70,7 @@ pub async fn run_root_proxy(
         "root proxy hazir: tcp=127.0.0.1:{tcp_port} dns=127.0.0.1:{dns_port}"
     ));
 
-    let mut buf = vec![0u8; 65535];
+    let mut buf = vec![0u8; 4096];
     loop {
         tokio::select! {
             changed = shutdown.changed() => {

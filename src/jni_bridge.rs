@@ -219,9 +219,14 @@ where
     let thread = match std::thread::Builder::new()
         .name("dpibypass".to_string())
         .spawn(move || {
-            let rt = match tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
+            // Tek is parcacikli calisma zamani: motor agirlikli olarak G/Ç
+            // bekler, ikinci bir is parcacigi ve fazladan uyandirma gerekmez.
+            // Engelli cagrilar (DoH, sahte TTL) sinirli sayida yardimci
+            // parcacik kullanir; boylece bos durumda CPU ve RAM dusuk kalir.
+            let rt = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
+                .max_blocking_threads(4)
+                .thread_keep_alive(Duration::from_secs(30))
                 .build()
             {
                 Ok(rt) => rt,
