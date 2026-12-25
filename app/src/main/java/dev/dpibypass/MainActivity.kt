@@ -37,6 +37,8 @@ class MainActivity : Activity() {
     private lateinit var ttlEdit: EditText
     private lateinit var dohSwitch: Switch
     private lateinit var rootSwitch: Switch
+    private lateinit var autoSwitch: Switch
+    private var loading = false
     private val appSwitches = ArrayList<Pair<String, Switch>>()
     private var strategyIndex = 0
 
@@ -87,6 +89,15 @@ class MainActivity : Activity() {
         loadSettings()
         requestNotificationPermission()
         handler.post(ticker)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::autoSwitch.isInitialized) {
+            loading = true
+            autoSwitch.isChecked = Prefs.autoConnect(this)
+            loading = false
+        }
     }
 
     override fun onDestroy() {
@@ -324,6 +335,21 @@ class MainActivity : Activity() {
             appSwitches.add(info.packageName to sw)
             appCard.addView(switchRow(label, info.packageName, sw))
         }
+        appCard.addView(divider())
+        autoSwitch = tintedSwitch()
+        autoSwitch.setOnCheckedChangeListener { _, checked ->
+            if (loading) return@setOnCheckedChangeListener
+            Prefs.setAutoConnect(this, checked)
+            if (checked && !AutoConnect.isEnabled(this)) {
+                Toast.makeText(this, "Geçit'i erişilebilirlik ayarlarından açın.", Toast.LENGTH_LONG).show()
+                AutoConnect.openSettings(this)
+            }
+        }
+        appCard.addView(switchRow(
+            "Otomatik bağlan",
+            "Seçili bir uygulama açılınca bağlanır (erişilebilirlik izni gerekir)",
+            autoSwitch
+        ))
         page.addView(appCard)
 
         // Gelismis
@@ -378,6 +404,9 @@ class MainActivity : Activity() {
         for ((pkg, sw) in appSwitches) {
             sw.isChecked = selected.contains(pkg)
         }
+        loading = true
+        autoSwitch.isChecked = Prefs.autoConnect(this)
+        loading = false
     }
 
     private fun saveSettings() {
@@ -450,7 +479,11 @@ class MainActivity : Activity() {
         statusDot.background = rounded(if (on) accent else textMuted, 5)
         if (!on) {
             statusTitle.text = "Kapalı"
-            statusSub.text = if (err.isNotEmpty()) "Son hata: $err" else "Başlatmak için dokunun"
+            statusSub.text = when {
+                err.isNotEmpty() -> "Son hata: $err"
+                Prefs.autoConnect(this) && AutoConnect.isEnabled(this) -> "Seçili uygulama açılınca bağlanır"
+                else -> "Başlatmak için dokunun"
+            }
         } else {
             statusTitle.text = "Bağlı"
             var sub = if (state == "root") "Root modu" else "VPN modu"

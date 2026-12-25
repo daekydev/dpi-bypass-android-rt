@@ -35,4 +35,8 @@ object Prefs {
     fun setState(ctx: Context, state: String) = sp(ctx).edit().putString("state", state).apply()
     fun setLastError(ctx: Context, msg: String) = sp(ctx).edit().putString("last_error", msg).apply()
     fun lastError(ctx: Context): String = sp(ctx).getString("last_error", "") ?: ""
+
+    /** Secili uygulama acilinca kendiliginden baglan. */
+    fun autoConnect(ctx: Context): Boolean = sp(ctx).getBoolean("auto_connect", false)
+    fun setAutoConnect(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("auto_connect", on).apply()
 }

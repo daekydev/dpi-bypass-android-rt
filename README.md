@@ -128,6 +128,17 @@ Ayarlar:
   DNS (UDP/53) ve TCP işlenir.
 - VPN modu IPv4 kullanır; IPv6 üzerinden gelen engeller bu modda kapsanmaz.
 
+## Sürüm 0.4.3 — otomatik bağlanma
+
+- **Otomatik bağlan:** UYGULAMALAR panelindeki yeni anahtar. Açıkken seçili
+  uygulamalardan biri öne gelince bağlantı kendiliğinden başlar.
+- Uygulamayı izlemek için erişilebilirlik servisi kullanılır. Anahtarı ilk kez
+  açtığınızda Geçit sizi erişilebilirlik ayarlarına götürür; oradan Geçit'i açın.
+  Servis ekran içeriğini okumaz, yalnızca hangi uygulamanın öne geldiğini görür.
+- Durdur'a basıp aynı uygulamada kalırsanız bağlantı yeniden açılmaz; uygulamadan
+  çıkıp geri girdiğinizde yeniden bağlanır.
+- Root tercihi açıksa ve root varsa root modu, yoksa VPN modu başlatılır.
+
 ## Sürüm 0.4.2 — mor-siyah tema ve yeni logo
 
 - **Renk şeması:** koyu mor-siyah zemin (`#0B0810`), mor panel (`#171122`),

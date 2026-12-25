@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Geçit</string>
+    <string name="auto_connect_desc">Seçili uygulamalardan biri açıldığında Geçit bağlantısını otomatik başlatır. Ekran içeriği okunmaz.</string>
 </resources>
