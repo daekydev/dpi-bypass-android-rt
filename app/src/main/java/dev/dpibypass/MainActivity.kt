@@ -398,7 +398,13 @@ class MainActivity : Activity() {
 
     private fun onToggle() {
         if (Prefs.state(this) != "off") {
-            stopService(Intent(this, BypassVpnService::class.java))
+            // Deliver STOP to the running service so it tears down at once.
+            // stopService() is the fallback if the service is not running.
+            try {
+                startService(Intent(this, BypassVpnService::class.java).setAction(BypassVpnService.ACTION_STOP))
+            } catch (_: Throwable) {
+                stopService(Intent(this, BypassVpnService::class.java))
+            }
             Prefs.setState(this, "off")
             refreshStatus()
             return

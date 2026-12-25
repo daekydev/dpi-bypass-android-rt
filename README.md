@@ -128,6 +128,23 @@ Ayarlar:
   DNS (UDP/53) ve TCP işlenir.
 - VPN modu IPv4 kullanır; IPv6 üzerinden gelen engeller bu modda kapsanmaz.
 
+## Sürüm 0.4.1 — bağlantıyı kesme düzeltmesi
+
+- **Durdur çalışmıyordu:** motor kapatılırken havada kalan bir DNS (DoH)
+  isteği varsa `stop`, Tokio çalışma zamanının bu görevi bitirmesini sınırsız
+  bekliyordu. Bu süre boyunca TUN fd'si kapanmıyor, servis sonlanmıyor ve
+  sistemin VPN göstergesi ekranda kalıyordu. Yerel testte 20 saniyelik
+  gecikme 50 ms'ye indi.
+- Motor kapatma artık en fazla 1,5 saniye bekler; `Runtime::drop` yerine
+  `shutdown_timeout(50 ms)` kullanılır. Bekleyen DNS isteği motoru
+  engellemez.
+- Servis kapanırken önce bildirim kaldırılır ve TUN fd'si kapatılır, sonra
+  motor durdurulur. Bildirimdeki **Durdur** ve uygulamadaki **Durdur**
+  düğmesi aynı temizleme yolunu kullanır; bildirim eylemi artık temizliği
+  `onStartCommand` içinde hemen çalıştırır.
+- JVM/JNI testiyle doğrulandı: bekleyen DoH isteği varken `stop` 52 ms,
+  yeniden başlatma ve sonraki DoH sorgusu çalışıyor.
+
 ## Sürüm 0.4.0 — yeni arayüz ve logo
 
 - **Yeni logo:** koyu zemin üzerinde açık renkli bir kapı kemeri ve içinden

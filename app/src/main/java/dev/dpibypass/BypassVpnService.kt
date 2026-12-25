@@ -70,6 +70,7 @@ class BypassVpnService : VpnService() {
         when (intent?.action) {
             ACTION_STOP -> {
                 Prefs.setState(this, "off")
+                cleanup()
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -199,23 +200,31 @@ class BypassVpnService : VpnService() {
         stopUpdater()
         mode = "off"
         notified = false
+        // Remove the notification first so the user sees the stop at once.
         try {
-            NativeBridge.stop()
+            stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Throwable) {
         }
+        try {
+            getSystemService(NotificationManager::class.java).cancel(NOTIF_ID)
+        } catch (_: Throwable) {
+        }
+        // Close the TUN fd before touching native code. `NativeBridge.stop()`
+        // is bounded but may take a moment if an old DNS request is still
+        // pending; the system VPN indicator must not wait for that.
         try {
             tun?.close()
         } catch (_: Throwable) {
         }
         tun = null
+        try {
+            NativeBridge.stop()
+        } catch (_: Throwable) {
+        }
         if (rootActive || appliedRules) {
             RootManager.removeRules(this, Prefs.selectedPackages(this), ROOT_TCP_PORT, ROOT_DNS_PORT)
             rootActive = false
             appliedRules = false
-        }
-        try {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } catch (_: Throwable) {
         }
     }
 

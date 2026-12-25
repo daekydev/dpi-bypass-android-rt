@@ -18,6 +18,7 @@ use jni::sys::{jboolean, jint, jstring, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 struct Running {
     stop: tokio::sync::watch::Sender<bool>,
@@ -36,11 +37,29 @@ fn lock_slot() -> std::sync::MutexGuard<'static, Option<Running>> {
     slot().lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// Upper bound for how long `stop` waits for the engine thread. The engine
+/// leaves its main loop as soon as the stop signal arrives, so this is only
+/// reached when a blocking helper task is still busy.
+const STOP_JOIN_TIMEOUT: Duration = Duration::from_millis(1500);
+
 fn stop_engine() {
     let running = lock_slot().take();
     if let Some(r) = running {
         let _ = r.stop.send(true);
-        let _ = r.thread.join();
+        // Join on a helper thread so a stuck blocking call (for example an
+        // in-flight DoH HTTP request) can never block the Java caller that
+        // stops the VPN / tears down the TUN interface.
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        std::thread::Builder::new()
+            .name("dpibypass-join".to_string())
+            .spawn(move || {
+                let _ = r.thread.join();
+                let _ = done_tx.send(());
+            })
+            .ok();
+        if done_rx.recv_timeout(STOP_JOIN_TIMEOUT).is_err() {
+            crate::log_line("motor kapanisi zaman asimina ugradi; is parcacigi ayrildi");
+        }
     }
 }
 
@@ -218,6 +237,11 @@ where
                 }
             });
             alive_thread.store(false, Ordering::SeqCst);
+            // Do not wait for in-flight spawn_blocking tasks (DoH HTTP calls,
+            // fake TTL). `Runtime::drop` waits for them without a limit, which
+            // kept the engine thread alive for seconds/minutes and blocked
+            // stopping the VPN and closing the TUN fd.
+            rt.shutdown_timeout(Duration::from_millis(50));
         }) {
         Ok(t) => t,
         Err(e) => {
