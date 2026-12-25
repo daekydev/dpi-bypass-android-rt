@@ -4,16 +4,12 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- kapi kemeri -->
+    <!-- Geçit logosu: geometrik G monogramı -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="2.1"
+        android:strokeWidth="2.3"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M6.5,20 V11.5 a5.5,5.5 0 0 1 11,0 V20" />
-    <!-- yukari ok -->
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M12,9.4 L16,15 H13.2 V18.4 H10.8 V15 H8 Z" />
+        android:pathData="M17.6,8.8 A6.5,6.5 0 1 0 18.5,12 H13.2" />
 </vector>

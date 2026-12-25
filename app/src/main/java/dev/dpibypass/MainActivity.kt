@@ -48,14 +48,14 @@ class MainActivity : Activity() {
         "Bölme yapmaz, yalnızca DNS ve yönlendirme"
     )
 
-    private val accent = Color.parseColor("#C9F73A")
-    private val ink = Color.parseColor("#0D1015")
-    private val surface = Color.parseColor("#141920")
-    private val surface2 = Color.parseColor("#0B0F14")
-    private val border = Color.parseColor("#242C37")
-    private val textMain = Color.parseColor("#F3F1EA")
-    private val textMuted = Color.parseColor("#8A94A3")
-    private val danger = Color.parseColor("#FF6B5A")
+    private val accent = Color.parseColor("#8B5CF6")
+    private val ink = Color.parseColor("#0B0810")
+    private val surface = Color.parseColor("#171122")
+    private val surface2 = Color.parseColor("#0E0A16")
+    private val border = Color.parseColor("#2C2240")
+    private val textMain = Color.parseColor("#F5F2FA")
+    private val textMuted = Color.parseColor("#9A8FB5")
+    private val danger = Color.parseColor("#FB7185")
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -157,7 +157,7 @@ class MainActivity : Activity() {
         return Switch(this).apply {
             thumbTintList = ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                intArrayOf(ink, textMuted)
+                intArrayOf(Color.WHITE, textMuted)
             )
             trackTintList = ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
@@ -234,7 +234,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(6), 0, dp(18))
         }
         statusCard.addView(statusSub)
-        toggleBtn = textView("Başlat", 16f, ink, bold = true).apply {
+        toggleBtn = textView("Başlat", 16f, Color.WHITE, bold = true).apply {
             gravity = Gravity.CENTER
             background = rounded(accent, 15)
             setPadding(dp(18), dp(15), dp(18), dp(15))
@@ -360,7 +360,7 @@ class MainActivity : Activity() {
             val row = strategyRows[i]
             val on = i == strategyIndex
             row.background = if (on) rounded(accent, 10) else null
-            row.setTextColor(if (on) ink else textMuted)
+            row.setTextColor(if (on) Color.WHITE else textMuted)
             row.typeface = Typeface.create("sans-serif", if (on) Typeface.BOLD else Typeface.NORMAL)
         }
         strategyDesc.text = strategyDescList[strategyIndex.coerceIn(0, strategyDescList.size - 1)]
@@ -474,7 +474,7 @@ class MainActivity : Activity() {
         }
         toggleBtn.text = if (on) "Durdur" else "Başlat"
         toggleBtn.background = if (on) rounded(surface2, 15, danger) else rounded(accent, 15)
-        toggleBtn.setTextColor(if (on) danger else ink)
+        toggleBtn.setTextColor(if (on) danger else Color.WHITE)
     }
 
     companion object {

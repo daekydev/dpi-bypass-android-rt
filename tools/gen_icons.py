@@ -1,108 +1,92 @@
 #!/usr/bin/env python3
-"""Generates the Geçit app icon and logo assets (flat, geometric, no gradients)."""
+"""Generates the Geçit app icon and logo assets.
+
+Mark: geometric white "G" monogram on a deep-indigo -> violet gradient tile.
+Flat shapes only; no glow, no noise.
+"""
 import os
 from PIL import Image, ImageDraw
 
-INK = (13, 16, 21, 255)
-PAPER = (243, 241, 234, 255)
-LIME = (201, 247, 58, 255)
-CLEAR = (0, 0, 0, 0)
-
 RES = "app/src/main/res"
+CLEAR = (0, 0, 0, 0)
+WHITE = (255, 255, 255, 255)
+GRAD_START = (40, 16, 92)    # #280F5C deep indigo
+GRAD_END = (124, 58, 237)    # #7C3AED violet
+TILE_RADIUS = 0.235
 
 
-def arch_mask(size, outer, inner):
-    """Ring-shaped doorway arch, open at the bottom."""
-    img = Image.new("L", (size, size), 0)
+def gradient_tile(size, rounded=True):
+    """Diagonal gradient rounded square, transparent corners."""
+    img = Image.new("RGB", (size, size))
+    px = img.load()
+    x0, y0, z0 = GRAD_START
+    x1, y1, z1 = GRAD_END
+    for y in range(size):
+        ty = y / (size - 1)
+        for x in range(size):
+            s = min(1.0, max(0.0, (x * 0.30 + y * 0.70) / size))
+            v = s * 0.88 + ty * 0.12
+            px[x, y] = (
+                int(x0 + (x1 - x0) * v),
+                int(y0 + (y1 - y0) * v),
+                int(z0 + (z1 - z0) * v),
+            )
+    mask = Image.new("L", (size, size), 255 if not rounded else 0)
+    if rounded:
+        d = ImageDraw.Draw(mask)
+        d.rounded_rectangle(
+            [0, 0, size - 1, size - 1], radius=int(size * TILE_RADIUS), fill=255
+        )
+    out = Image.new("RGBA", (size, size), CLEAR)
+    out.paste(img.convert("RGBA"), (0, 0), mask)
+    return out
+
+
+def mark_g(size, frac=0.305):
+    """Geometric white G monogram on a transparent layer."""
+    img = Image.new("RGBA", (size, size), CLEAR)
     d = ImageDraw.Draw(img)
-    ox0, oy0, ox1, oy1, orad = outer
-    ix0, iy0, ix1, iy1, irad = inner
-    d.rounded_rectangle([ox0, oy0, ox1, oy1 + orad], radius=orad, fill=255)
-    d.rectangle([ox0, oy1 - 2 * orad, ox1, oy1], fill=255)
-    d.rounded_rectangle([ix0, iy0, ix1, iy1 + irad], radius=irad, fill=0)
-    d.rectangle([ix0, iy1 - 2 * irad, ix1, iy1], fill=0)
+    c = size / 2
+    r_out = size * frac
+    t = r_out * 0.41
+    r_in = r_out - t
+    d.ellipse([c - r_out, c - r_out, c + r_out, c + r_out], fill=WHITE)
+    d.ellipse([c - r_in, c - r_in, c + r_in, c + r_in], fill=CLEAR)
+    big = r_out * 2.2
+    # opening of the G on the upper right (between 10 and 45 degrees)
+    d.polygon([(c, c), (c + big, c - big * 0.18), (c + big, c - big)], fill=CLEAR)
+    # crossbar from the centre to the right outer edge
+    d.rectangle([c - t * 0.02, c - t * 0.40, c + r_out, c + t * 0.60], fill=WHITE)
     return img
-
-
-def draw_mark(canvas_size, box_scale=1.0, offset=(0, 0)):
-    """Draw the doorway + arrow mark on a transparent layer of canvas_size."""
-    u = canvas_size / 108.0
-    layer = Image.new("RGBA", (canvas_size, canvas_size), CLEAR)
-
-    def X(v):
-        return (54 + (v - 54) * box_scale + offset[0]) * u
-
-    def V(v):
-        return (54 + (v - 54) * box_scale + offset[1]) * u
-
-    # doorway arch
-    mask = arch_mask(
-        canvas_size,
-        (X(31), V(28), X(77), V(82), 23 * box_scale * u),
-        (X(40.5), V(37.5), X(67.5), V(82), 13.5 * box_scale * u),
-    )
-    paper = Image.new("RGBA", (canvas_size, canvas_size), PAPER)
-    layer.paste(paper, (0, 0), mask)
-
-    # arrow pointing up inside the doorway
-    d = ImageDraw.Draw(layer)
-    d.rounded_rectangle([X(49.5), V(56), X(58.5), V(78)], radius=4.5 * box_scale * u, fill=LIME)
-    d.polygon([(X(54), V(42)), (X(65), V(60)), (X(43), V(60))], fill=LIME)
-    r = 1.6 * box_scale * u
-    d.ellipse([X(54) - r, V(42.4) - r, X(54) + r, V(42.4) + r], fill=LIME)
-    return layer
-
-
-def rounded_tile(size, radius_frac=0.235):
-    """Ink rounded square tile."""
-    m = Image.new("L", (size, size), 0)
-    d = ImageDraw.Draw(m)
-    r = int(size * radius_frac)
-    d.rounded_rectangle([0, 0, size - 1, size - 1], radius=r, fill=255)
-    tile = Image.new("RGBA", (size, size), INK)
-    return tile, m
-
-
-def circle_tile(size):
-    m = Image.new("L", (size, size), 0)
-    d = ImageDraw.Draw(m)
-    d.ellipse([0, 0, size - 1, size - 1], fill=255)
-    tile = Image.new("RGBA", (size, size), INK)
-    return tile, m
 
 
 def make_legacy(size, shape):
     big = size * 4
     if shape == "round":
-        tile, m = circle_tile(big)
+        mask = Image.new("L", (big, big), 0)
+        ImageDraw.Draw(mask).ellipse([0, 0, big - 1, big - 1], fill=255)
+        tile = gradient_tile(big, rounded=False)
+        out = Image.new("RGBA", (big, big), CLEAR)
+        out.paste(tile, (0, 0), mask)
     else:
-        tile, m = rounded_tile(big)
-    out = Image.new("RGBA", (big, big), CLEAR)
-    out.paste(tile, (0, 0), m)
-    out.alpha_composite(draw_mark(big, box_scale=0.64))
+        out = gradient_tile(big, rounded=True)
+    out.alpha_composite(mark_g(big, 0.305))
     return out.resize((size, size), Image.LANCZOS)
 
 
 def make_foreground(size):
+    """Adaptive foreground: G centred in the 66dp safe zone of the 108dp canvas."""
     big = size * 4
-    mark = draw_mark(big, box_scale=0.64)
+    mark = mark_g(big, 0.22)
     return mark.resize((size, size), Image.LANCZOS)
-
-
-def make_full(size):
-    """Full-bleed square icon with rounded tile and mark."""
-    big = size * 4
-    out = Image.new("RGBA", (big, big), CLEAR)
-    out.paste(Image.new("RGBA", (big, big), INK), (0, 0), rounded_tile(big, 0.235)[1])
-    out.alpha_composite(draw_mark(big, box_scale=0.64))
-    return out.resize((size, size), Image.LANCZOS)
 
 
 def make_logo(size):
-    """Transparent mark for in-app use."""
+    """In-app logo: rounded gradient tile with the G mark."""
     big = size * 2
-    mark = draw_mark(big, box_scale=0.86)
-    return mark.resize((size, size), Image.LANCZOS)
+    tile = gradient_tile(big, rounded=True)
+    tile.alpha_composite(mark_g(big, 0.305))
+    return tile.resize((size, size), Image.LANCZOS)
 
 
 def main():
@@ -118,13 +102,8 @@ def main():
     os.makedirs(os.path.join(RES, "drawable-nodpi"), exist_ok=True)
     make_logo(512).save(os.path.join(RES, "drawable-nodpi", "ic_logo.png"))
     os.makedirs("/tmp/iconpreview", exist_ok=True)
-    preview = Image.new("RGBA", (4 * 256 + 50, 256 + 20), (240, 240, 240, 255))
-    cards = [
-        make_full(256),
-        make_legacy(256, "round"),
-        make_legacy(256, "square"),
-        make_logo(256),
-    ]
+    preview = Image.new("RGBA", (3 * 256 + 40, 256 + 20), (12, 9, 18, 255))
+    cards = [make_logo(256), make_legacy(256, "round"), make_legacy(256, "square")]
     for i, im in enumerate(cards):
         preview.alpha_composite(im, (10 + i * 266, 10))
     preview.save("/tmp/iconpreview/preview.png")

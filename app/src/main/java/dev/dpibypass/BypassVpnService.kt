@@ -34,7 +34,7 @@ class BypassVpnService : VpnService() {
         const val CHANNEL_ID = "dpibypass_status"
         const val ROOT_TCP_PORT = 45678
         const val ROOT_DNS_PORT = 45679
-        private const val ACCENT = 0xFF5865F2.toInt()
+        private const val ACCENT = 0xFF8B5CF6.toInt()
     }
 
     private var tun: ParcelFileDescriptor? = null

@@ -128,6 +128,15 @@ Ayarlar:
   DNS (UDP/53) ve TCP işlenir.
 - VPN modu IPv4 kullanır; IPv6 üzerinden gelen engeller bu modda kapsanmaz.
 
+## Sürüm 0.4.2 — mor-siyah tema ve yeni logo
+
+- **Renk şeması:** koyu mor-siyah zemin (`#0B0810`), mor panel (`#171122`),
+  menekşe vurgu (`#8B5CF6`). Yeşil vurgu ve eski renkler kaldırıldı.
+- **Yeni logo:** koyu çivit morundan menekşeye geçen yuvarlatılmış kare üzerinde
+  beyaz, düz geometrik “G” monogramı. Parlama, gürültü ve ince çizgi yok.
+- Uygulama logosu, uyarlanabilir ikon (degrade arka plan + beyaz G ön plan) ve
+  bildirim simgesi yeni monogramla uyumlu.
+
 ## Sürüm 0.4.1 — bağlantıyı kesme düzeltmesi
 
 - **Durdur çalışmıyordu:** motor kapatılırken havada kalan bir DNS (DoH)
