@@ -1,16 +1,12 @@
 package dev.dpibypass
 
-import android.accessibilityservice.AccessibilityServiceInfo
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.provider.Settings
-import android.view.accessibility.AccessibilityManager
 
 /**
  * Secili bir uygulama one geldiginde baglantiyi kendiliginden baslatir.
- * Uygulamayi izlemek icin erisilebilirlik servisi kullanilir.
+ * Uygulamayi izlemek icin kullanim erisimi izni kullanilir (WatcherService).
  */
 object AutoConnect {
 
@@ -30,32 +26,6 @@ object AutoConnect {
             } catch (t: Throwable) {
                 Prefs.setLastError(app, "Otomatik baglanmadi: ${t.javaClass.simpleName}")
             }
-        }
-    }
-
-    /** Erisilebilirlik servisi sistem ayarlarinda acik mi? */
-    fun isEnabled(ctx: Context): Boolean {
-        return try {
-            val am = ctx.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager ?: return false
-            val me = ComponentName(ctx, AutoConnectService::class.java)
-            am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-                .any { info ->
-                    val si = info.resolveInfo?.serviceInfo
-                    si != null && si.packageName == me.packageName && si.name == me.className
-                }
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    /** Erisilebilirlik ayarlari ekranini acar. */
-    fun openSettings(ctx: Context) {
-        try {
-            ctx.startActivity(
-                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        } catch (_: Throwable) {
         }
     }
 }

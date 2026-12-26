@@ -13,7 +13,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
-import org.json.JSONObject
 
 /**
  * On planda calisan servis. Bildirimde baglanti durumunu gosterir.
@@ -60,7 +59,7 @@ class BypassVpnService : VpnService() {
                 }
             }
             updateNotification()
-            handler.postDelayed(this, 5000)
+            handler.postDelayed(this, 15000)
         }
     }
 
@@ -164,16 +163,9 @@ class BypassVpnService : VpnService() {
     private fun statusLine(): String {
         val base = if (mode == "root") "Root modu" else "VPN bağlı"
         val apps = if (appCount > 0) "$appCount uygulama" else "tüm uygulamalar"
-        var extra = ""
-        try {
-            val j = JSONObject(NativeBridge.stats())
-            val flows = j.optLong("tcp_flows") + j.optLong("udp_flows")
-            val des = j.optLong("desynced")
-            if (flows > 0) extra = " • $flows bağlantı"
-            if (des > 0) extra += " • $des DPI atlatıldı"
-        } catch (_: Throwable) {
-        }
-        return "$base • $apps$extra"
+        // Baglanti sayilari bildirime yazilmaz: her guncelleme JNI cagrisi ve
+        // JSON ayristirma demek olurdu. Sayilar ana ekranda gorunur.
+        return "$base • $apps"
     }
 
     private fun updateNotification() {
@@ -191,7 +183,7 @@ class BypassVpnService : VpnService() {
 
     private fun startUpdater() {
         handler.removeCallbacks(updater)
-        handler.postDelayed(updater, 1500)
+        handler.postDelayed(updater, 15000)
     }
 
     private fun stopUpdater() {

@@ -150,7 +150,10 @@ where
 /// If it is a TLS ClientHello split over several delivers from ipstack, wait
 /// briefly until the first record is complete.
 async fn read_first_payload<S: AsyncRead + Unpin>(client: &mut S) -> Vec<u8> {
-    let mut buf = vec![0u8; 16384];
+    // Ilk okuma icin 4 KiB yeter; ClientHello daha buyukse asagidaki dongu
+    // kaydin kalanini 16 KiB sinirina kadar ekler. Akis basina 16 KiB yerine
+    // 4 KiB ayirmak bellegi azaltir.
+    let mut buf = vec![0u8; 4096];
     let n = match timeout(FIRST_READ_TIMEOUT, client.read(&mut buf)).await {
         Ok(Ok(n)) => n,
         _ => 0,
@@ -353,7 +356,7 @@ async fn doh_lookup(shared: &Arc<Shared>, query: &[u8], q: &DnsQuestion) -> Opti
     let stored = dns::set_id(resp.clone(), 0);
     {
         let mut cache = lock_cache(&shared.cache);
-        if cache.len() > 512 {
+        if cache.len() >= 128 {
             let now = Instant::now();
             cache.retain(|_, e| e.expires > now);
         }
@@ -394,11 +397,16 @@ pub async fn run_vpn(tun_fd: RawFd, shared: Arc<Shared>, mut shutdown: watch::Re
         let mut tcp = TcpConfig::default();
     tcp.timeout = TCP_FLOW_TIMEOUT;
     tcp.close_wait_timeout = TCP_FLOW_TIMEOUT;
-    tcp.read_buffer_size = 64 * 1024;
-    tcp.max_unacked_bytes = 256 * 1024;
+    // Akis basina bellek: okuma tamponu 16 KiB, gonderim kuyrugu 64 KiB.
+    // 64/256 KiB degerleri hiz icin fazlaydi; Discord/Roblox icin 16/64 KiB
+    // yeterli ve her TCP akisinda ~4 kat daha az bellek kullanir.
+    tcp.read_buffer_size = 16 * 1024;
+    tcp.max_unacked_bytes = 64 * 1024;
     let mut cfg = IpStackConfig::default();
     let _ = cfg.mtu(1500);
-    cfg.udp_timeout(Duration::from_secs(300));
+    // Bosta kalan UDP akislari 120 s sonra kapanir; bellek ve soket daha cabuk
+    // serbest kalir.
+    cfg.udp_timeout(Duration::from_secs(120));
     cfg.with_tcp_config(tcp);
     let mut stack = IpStack::new(cfg, dev);
 

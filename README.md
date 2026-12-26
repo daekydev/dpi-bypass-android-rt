@@ -53,7 +53,12 @@ geçer. DNS, `tlsrec`/`split`/`fake` ile aynı anda çalışır.
 
 ### Otomatik aktivasyon
 
-- **Her zaman açık VPN (önerilen, Android'in kendi özelliği):** Ayarlar → Ağ ve
+- **Otomatik bağlan (uygulama içi):** UYGULAMALAR panelindeki anahtarı açın;
+  ilk açılışta Geçit sizi **Kullanım erişimi** ayarlarına götürür, Geçit'i
+  açın. Seçili bir uygulama açılınca bağlantı kendiliğinden başlar, siz
+  seçili olmayan bir uygulamaya geçince 10 saniye sonra kapanır. Ekran
+  kapalıyken hiçbir tarama yapılmaz.
+- **Her zaman açık VPN (alternatif, Android'in kendi özelliği):** Ayarlar → Ağ ve
   internet → VPN → Geçit → "Her zaman açık VPN" seçeneğini açın. VPN yalnızca
   seçili uygulamaları kapsadığı için Discord/Roblox açıldığında trafik otomatik
   olarak bypass'tan geçer; diğer uygulamaların trafiği tunel dışında kalır.
@@ -127,6 +132,31 @@ Ayarlar:
 -   Sesli sohbet ve oyun trafiği gibi UDP desync edilmez; olduğu gibi aktarılır.
   DNS (UDP/53) ve TCP işlenir.
 - VPN modu IPv4 kullanır; IPv6 üzerinden gelen engeller bu modda kapsanmaz.
+
+## Sürüm 0.5.0 — erişilebilirlik izni kaldırıldı, daha az RAM ve pil
+
+- **Erişilebilirlik servisi kaldırıldı.** Artık erişilebilirlik izni istenmez.
+  Otomatik bağlanma, Android'in **Kullanım erişimi** izniyle çalışır (Ayarlar →
+  Özel uygulama erişimi → Kullanım erişimi → Geçit). Bu izin yalnızca hangi
+  uygulamanın önde olduğunu söyler; ekran içeriğini, yazılanları veya
+  dokunmaları göremez.
+- **Yeni izleyici servisi (pil dostu):** Öndeki uygulama yalnızca ekran açıkken
+  1,5 saniyede bir sorgulanır. Ekran kapanınca sorgu tamamen durur, hiçbir
+  uyandırma yapılmaz. Ayarlar ve seçili uygulama listesi bellekte tutulur.
+- **Seçili uygulamadan çıkınca tunel kendiliğinden kapanır:** Bağlantı
+  otomatik başladıysa ve kullanıcı seçili olmayan bir uygulamaya geçerse tunel
+  10 saniye sonra kapanır. Motor arka planda boş yere çalışmaz. Elle başlatılan
+  bağlantı etkilenmez.
+- **RAM: Rust motoru:** TCP akışı başına okuma tamponu 64 KiB → 16 KiB,
+  gönderim kuyruğu 256 KiB → 64 KiB (akış başına ~4 kat az bellek). İlk paket
+  tamponu 16 KiB → 4 KiB. DNS önbelleği 128 kayıtta temizlenir. Boşta kalan
+  UDP akışları 300 s yerine 120 s sonra kapanır.
+- **RAM ve pil: servisler:** VPN bildirimi 5 saniyede bir sayaç için JNI ve
+  JSON çağırmayı bıraktı; denetim 15 saniyede bir ve yalnızca motor canlı mı
+  diye bakılır. Ana ekran durumu 2 saniyede bir yenilenir. Uygulama seçimi
+  anında kaydedilir, böylece otomatik bağlanma Başlat'a basmadan da doğru
+  listeyi kullanır.
+- Uygulama açılışında (boot) otomatik bağlanma açıksa izleyici yeniden başlar.
 
 ## Sürüm 0.4.4 — pil ve kaynak optimizasyonu
 

@@ -44,7 +44,7 @@ class MainActivity : Activity() {
     private var statusOn = false
     private var lastTitle = ""
     private var lastSub = ""
-    private var accessEnabled = false
+    private var usageAccess = false
     private lateinit var dotOff: GradientDrawable
     private lateinit var dotOn: GradientDrawable
     private lateinit var btnStart: GradientDrawable
@@ -70,7 +70,7 @@ class MainActivity : Activity() {
     private val ticker = object : Runnable {
         override fun run() {
             refreshStatus()
-            handler.postDelayed(this, 1000)
+            handler.postDelayed(this, 2000)
         }
     }
 
@@ -104,8 +104,9 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        // Erisilebilirlik durumu her saniye sorgulanmaz; ekran acilinca bir kez.
-        accessEnabled = AutoConnect.isEnabled(this)
+        // Kullanim erisimi durumu ekran acilinca bir kez sorgulanir.
+        usageAccess = UsageWatcher.hasUsageAccess(this)
+        WatcherService.sync(this)
         if (::autoSwitch.isInitialized) {
             loading = true
             autoSwitch.isChecked = Prefs.autoConnect(this)
@@ -353,6 +354,7 @@ class MainActivity : Activity() {
             }
             if (idx > 0) appCard.addView(divider())
             val sw = tintedSwitch()
+            sw.setOnCheckedChangeListener { _, _ -> if (!loading) saveSelectedApps() }
             appSwitches.add(info.packageName to sw)
             appCard.addView(switchRow(label, info.packageName, sw))
         }
@@ -361,14 +363,15 @@ class MainActivity : Activity() {
         autoSwitch.setOnCheckedChangeListener { _, checked ->
             if (loading) return@setOnCheckedChangeListener
             Prefs.setAutoConnect(this, checked)
-            if (checked && !accessEnabled) {
-                Toast.makeText(this, "Geçit'i erişilebilirlik ayarlarından açın.", Toast.LENGTH_LONG).show()
-                AutoConnect.openSettings(this)
+            WatcherService.sync(this)
+            if (checked && !usageAccess) {
+                Toast.makeText(this, "Kullanım erişimi izni gerekli. Geçit'i listede açın.", Toast.LENGTH_LONG).show()
+                UsageWatcher.openSettings(this)
             }
         }
         appCard.addView(switchRow(
             "Otomatik bağlan",
-            "Seçili bir uygulama açılınca bağlanır (erişilebilirlik izni gerekir)",
+            "Seçili uygulama açılınca bağlanır, siz çıkınca kapanır (kullanım erişimi izni gerekir)",
             autoSwitch
         ))
         page.addView(appCard)
@@ -422,12 +425,21 @@ class MainActivity : Activity() {
         dohSwitch.isChecked = sp.getBoolean("doh", true)
         rootSwitch.isChecked = sp.getBoolean("root", false)
         val selected = Prefs.selectedPackages(this)
+        loading = true
         for ((pkg, sw) in appSwitches) {
             sw.isChecked = selected.contains(pkg)
         }
-        loading = true
         autoSwitch.isChecked = Prefs.autoConnect(this)
         loading = false
+    }
+
+    /** Uygulama secimi aninda kaydedilir; otomatik baglanma beklemeden kullanir. */
+    private fun saveSelectedApps() {
+        val selected = HashSet<String>()
+        for ((pkg, sw) in appSwitches) {
+            if (sw.isChecked) selected.add(pkg)
+        }
+        Prefs.setSelectedPackages(this, selected)
     }
 
     private fun saveSettings() {
@@ -512,7 +524,7 @@ class MainActivity : Activity() {
             title = "Kapalı"
             sub = when {
                 err.isNotEmpty() -> "Son hata: $err"
-                Prefs.autoConnect(this) && accessEnabled -> "Seçili uygulama açılınca bağlanır"
+                Prefs.autoConnect(this) && usageAccess -> "Seçili uygulama açılınca bağlanır"
                 else -> "Başlatmak için dokunun"
             }
         } else {
