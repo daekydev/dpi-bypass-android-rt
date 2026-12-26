@@ -14,7 +14,7 @@ use crate::config::Config;
 use crate::engine::{Doh, Shared, Stats};
 use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JStaticMethodID, JString, JValue};
 use jni::signature::ReturnType;
-use jni::sys::{jboolean, jint, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -213,6 +213,7 @@ where
         }
     };
     let stats = shared.stats.clone();
+    stats.touch();
     let (tx, rx) = tokio::sync::watch::channel(false);
     let alive = Arc::new(AtomicBool::new(true));
     let alive_thread = alive.clone();
@@ -225,8 +226,8 @@ where
             // parcacik kullanir; boylece bos durumda CPU ve RAM dusuk kalir.
             let rt = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
-                .max_blocking_threads(4)
-                .thread_keep_alive(Duration::from_secs(30))
+                .max_blocking_threads(2)
+                .thread_keep_alive(Duration::from_secs(5))
                 .build()
             {
                 Ok(rt) => rt,
@@ -331,6 +332,14 @@ pub extern "system" fn Java_dev_dpibypass_NativeBridge_version(env: JNIEnv, _cla
     match env.new_string(env!("CARGO_PKG_VERSION")) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_dpibypass_NativeBridge_idleSeconds(_env: JNIEnv, _class: JClass) -> jlong {
+    match lock_slot().as_ref() {
+        Some(r) if r.alive.load(Ordering::SeqCst) => r.stats.idle_secs() as jlong,
+        _ => 0,
     }
 }
 

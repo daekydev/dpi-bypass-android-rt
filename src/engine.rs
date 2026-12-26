@@ -10,10 +10,12 @@ use ipstack::{IpStack, IpStackConfig, IpStackStream, IpStackTcpStream, IpStackUd
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::os::fd::{AsRawFd, RawFd};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
@@ -32,7 +34,13 @@ pub trait Doh: Send + Sync + 'static {
     fn resolve(&self, query: &[u8]) -> Result<Vec<u8>, String>;
 }
 
-#[derive(Default)]
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 pub struct Stats {
     pub tcp_flows: AtomicU64,
     pub udp_flows: AtomicU64,
@@ -41,9 +49,36 @@ pub struct Stats {
     pub dns_cache: AtomicU64,
     pub dns_fail: AtomicU64,
     pub errors: AtomicU64,
+    /// Son trafik zamani (Unix saniye). Bos tuneli otomatik kapatmak icin.
+    last_activity: AtomicU64,
+}
+
+impl Default for Stats {
+    fn default() -> Self {
+        Stats {
+            tcp_flows: AtomicU64::new(0),
+            udp_flows: AtomicU64::new(0),
+            desynced: AtomicU64::new(0),
+            dns_doh: AtomicU64::new(0),
+            dns_cache: AtomicU64::new(0),
+            dns_fail: AtomicU64::new(0),
+            errors: AtomicU64::new(0),
+            last_activity: AtomicU64::new(unix_now()),
+        }
+    }
 }
 
 impl Stats {
+    /// Trafik oldugunu isaretle (bos tunel zaman asimi icin).
+    pub fn touch(&self) {
+        self.last_activity.store(unix_now(), Ordering::Relaxed);
+    }
+
+    /// Son trafikten bu yana gecen saniye.
+    pub fn idle_secs(&self) -> u64 {
+        unix_now().saturating_sub(self.last_activity.load(Ordering::Relaxed))
+    }
+
     pub fn to_json(&self) -> String {
         format!(
             r#"{{"tcp_flows":{},"udp_flows":{},"desynced":{},"dns_doh":{},"dns_cache":{},"dns_fail":{},"errors":{}}}"#,
@@ -106,7 +141,57 @@ fn lock_cache(cache: &Mutex<HashMap<(String, u16), CacheEntry>>) -> std::sync::M
 /// Handles one TCP flow whose app-side stream is `client` and whose original
 /// destination is `dst`. Used by the VPN engine (ipstack stream) and by the
 /// root transparent proxy (accepted socket).
-pub async fn run_tcp_flow<S>(mut client: S, dst: SocketAddr, shared: Arc<Shared>)
+/// Wraps the app-side stream and marks activity on every successful read or
+/// write. Used to close a shortcut-started tunnel after a long idle period.
+struct Active<S> {
+    inner: S,
+    stats: Arc<Stats>,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Active<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let res = Pin::new(&mut this.inner).poll_read(cx, buf);
+        if let Poll::Ready(Ok(())) = &res {
+            if buf.filled().len() > before {
+                this.stats.touch();
+            }
+        }
+        res
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Active<S> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        let res = Pin::new(&mut this.inner).poll_write(cx, buf);
+        if let Poll::Ready(Ok(n)) = &res {
+            if *n > 0 {
+                this.stats.touch();
+            }
+        }
+        res
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
+
+pub async fn run_tcp_flow<S>(client: S, dst: SocketAddr, shared: Arc<Shared>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
@@ -119,6 +204,10 @@ where
         }
     };
     let _ = upstream.set_nodelay(true);
+    let mut client = Active {
+        inner: client,
+        stats: shared.stats.clone(),
+    };
     run_tcp_relay(&mut client, upstream, &shared).await;
 }
 
@@ -245,6 +334,7 @@ pub async fn run_udp_flow(mut udp: IpStackUdpStream, shared: Arc<Shared>) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => n,
                     };
+                    shared.stats.touch();
                     let query = buf[..n].to_vec();
                     let sh = shared.clone();
                     let tx = tx.clone();
@@ -258,15 +348,16 @@ pub async fn run_udp_flow(mut udp: IpStackUdpStream, shared: Arc<Shared>) {
                     if udp.write(&answer).await.is_err() {
                         break;
                     }
+                    shared.stats.touch();
                 }
             }
         }
     } else {
-        relay_udp(udp, dst).await;
+        relay_udp(udp, dst, shared.stats.clone()).await;
     }
 }
 
-async fn relay_udp(mut udp: IpStackUdpStream, dst: SocketAddr) {
+async fn relay_udp(mut udp: IpStackUdpStream, dst: SocketAddr, stats: Arc<Stats>) {
     let bind = match dst {
         SocketAddr::V4(_) => "0.0.0.0:0",
         SocketAddr::V6(_) => "[::]:0",
@@ -283,10 +374,16 @@ async fn relay_udp(mut udp: IpStackUdpStream, dst: SocketAddr) {
         tokio::select! {
             r = udp.read(&mut a) => match r {
                 Ok(0) | Err(_) => break,
-                Ok(n) => { if sock.send(&a[..n]).await.is_err() { break; } }
+                Ok(n) => {
+                    if sock.send(&a[..n]).await.is_err() { break; }
+                    stats.touch();
+                }
             },
             r = sock.recv(&mut b) => match r {
-                Ok(n) => { if udp.write(&b[..n]).await.is_err() { break; } },
+                Ok(n) => {
+                    if udp.write(&b[..n]).await.is_err() { break; }
+                    stats.touch();
+                },
                 Err(_) => break,
             },
         }
@@ -401,7 +498,7 @@ pub async fn run_vpn(tun_fd: RawFd, shared: Arc<Shared>, mut shutdown: watch::Re
     // 64/256 KiB degerleri hiz icin fazlaydi; Discord/Roblox icin 16/64 KiB
     // yeterli ve her TCP akisinda ~4 kat daha az bellek kullanir.
     tcp.read_buffer_size = 16 * 1024;
-    tcp.max_unacked_bytes = 64 * 1024;
+    tcp.max_unacked_bytes = 32 * 1024;
     let mut cfg = IpStackConfig::default();
     let _ = cfg.mtu(1500);
     // Bosta kalan UDP akislari 120 s sonra kapanir; bellek ve soket daha cabuk

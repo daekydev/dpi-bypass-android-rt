@@ -36,7 +36,7 @@ object Prefs {
     fun setLastError(ctx: Context, msg: String) = sp(ctx).edit().putString("last_error", msg).apply()
     fun lastError(ctx: Context): String = sp(ctx).getString("last_error", "") ?: ""
 
-    /** Secili uygulama acilinca kendiliginden baglan. */
-    fun autoConnect(ctx: Context): Boolean = sp(ctx).getBoolean("auto_connect", false)
-    fun setAutoConnect(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("auto_connect", on).apply()
+    /** Tunel kisayol ile baslatildiysa true (bosta kalinca kendiliginden kapanir). */
+    fun autoOwned(ctx: Context): Boolean = sp(ctx).getBoolean("auto_owned", false)
+    fun setAutoOwned(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("auto_owned", on).apply()
 }

@@ -81,6 +81,7 @@ pub async fn run_root_proxy(
             r = tcp.accept() => {
                 match r {
                     Ok((sock, peer)) => {
+                        shared.stats.touch();
                         let dst = original_dst(sock.as_raw_fd());
                         match dst {
                             Some(dst) => {
@@ -100,6 +101,7 @@ pub async fn run_root_proxy(
             }
             r = dns.recv_from(&mut buf) => {
                 if let Ok((n, from)) = r {
+                    shared.stats.touch();
                     let query = buf[..n].to_vec();
                     let sh = shared.clone();
                     let sock = dns.clone();

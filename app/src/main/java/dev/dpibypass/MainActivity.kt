@@ -1,12 +1,17 @@
 package dev.dpibypass
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -16,9 +21,11 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -26,6 +33,9 @@ import android.widget.Toast
 import org.json.JSONObject
 
 class MainActivity : Activity() {
+
+    private data class AppRow(val pkg: String, val label: String)
+    private class AppRowHolder(val title: TextView, val sub: TextView, val sw: Switch)
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var statusDot: View
@@ -37,14 +47,12 @@ class MainActivity : Activity() {
     private lateinit var ttlEdit: EditText
     private lateinit var dohSwitch: Switch
     private lateinit var rootSwitch: Switch
-    private lateinit var autoSwitch: Switch
-    private var loading = false
-    private val appSwitches = ArrayList<Pair<String, Switch>>()
+    private val appRows = ArrayList<AppRow>()
+    private val selectedApps = HashSet<String>()
     private var strategyIndex = 0
     private var statusOn = false
     private var lastTitle = ""
     private var lastSub = ""
-    private var usageAccess = false
     private lateinit var dotOff: GradientDrawable
     private lateinit var dotOn: GradientDrawable
     private lateinit var btnStart: GradientDrawable
@@ -79,7 +87,7 @@ class MainActivity : Activity() {
         try {
             window.statusBarColor = ink
             window.navigationBarColor = ink
-            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(ink))
+            window.setBackgroundDrawable(ColorDrawable(ink))
             // koyu arka planda acik renkli sistem ikonlari
             if (Build.VERSION.SDK_INT >= 30) {
                 window.insetsController?.setSystemBarsAppearance(
@@ -104,14 +112,6 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        // Kullanim erisimi durumu ekran acilinca bir kez sorgulanir.
-        usageAccess = UsageWatcher.hasUsageAccess(this)
-        WatcherService.sync(this)
-        if (::autoSwitch.isInitialized) {
-            loading = true
-            autoSwitch.isChecked = Prefs.autoConnect(this)
-            loading = false
-        }
         // Durum yenileme yalnizca ekran gorunurken calisir.
         handler.removeCallbacks(ticker)
         ticker.run()
@@ -337,43 +337,55 @@ class MainActivity : Activity() {
         })
         val pm = packageManager
         val launcher = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = try {
+        val found = try {
             pm.queryIntentActivities(launcher, 0)
                 .mapNotNull { it.activityInfo?.applicationInfo }
                 .filter { it.packageName != packageName }
                 .distinctBy { it.packageName }
-                .sortedBy { it.loadLabel(pm).toString().lowercase() }
+                .map { info ->
+                    val label = try {
+                        info.loadLabel(pm).toString()
+                    } catch (_: Throwable) {
+                        info.packageName
+                    }
+                    AppRow(info.packageName, label)
+                }
+                .sortedBy { it.label.lowercase() }
         } catch (_: Throwable) {
             emptyList()
         }
-        for ((idx, info) in apps.withIndex()) {
-            val label = try {
-                info.loadLabel(pm).toString()
-            } catch (_: Throwable) {
-                info.packageName
+        appRows.addAll(found)
+        selectedApps.addAll(Prefs.selectedPackages(this))
+
+        // ListView gorunur satirlari geri donusturur; yuzlerce uygulama icin
+        // her satira ayri gorunum olusturulmaz (RAM tasarrufu).
+        val list = ListView(this).apply {
+            adapter = AppAdapter()
+            divider = ColorDrawable(border)
+            dividerHeight = dp(1)
+            setPadding(0, dp(4), 0, dp(4))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)).apply {
+                topMargin = dp(6)
             }
-            if (idx > 0) appCard.addView(divider())
-            val sw = tintedSwitch()
-            sw.setOnCheckedChangeListener { _, _ -> if (!loading) saveSelectedApps() }
-            appSwitches.add(info.packageName to sw)
-            appCard.addView(switchRow(label, info.packageName, sw))
         }
+        appCard.addView(list)
         appCard.addView(divider())
-        autoSwitch = tintedSwitch()
-        autoSwitch.setOnCheckedChangeListener { _, checked ->
-            if (loading) return@setOnCheckedChangeListener
-            Prefs.setAutoConnect(this, checked)
-            WatcherService.sync(this)
-            if (checked && !usageAccess) {
-                Toast.makeText(this, "Kullanım erişimi izni gerekli. Geçit'i listede açın.", Toast.LENGTH_LONG).show()
-                UsageWatcher.openSettings(this)
-            }
+        appCard.addView(textView("Otomatik bağlanma", 14.5f, textMain))
+        appCard.addView(textView(
+            "Arka planda sürekli çalışan servis yoktur. Seçili uygulamalar için ana ekrana kısayol ekleyin: kısayola dokununca Geçit önce bağlanır, sonra uygulama açılır. Uygulamayı kapatınca bağlantı 1,5 dakika içinde kendiliğinden kapanır.",
+            12f, textMuted
+        ).apply {
+            setPadding(0, dp(4), 0, dp(10))
+        })
+        val pinBtn = textView("Ana ekrana kısayol ekle", 14f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(accent, 12)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showShortcutDialog() }
         }
-        appCard.addView(switchRow(
-            "Otomatik bağlan",
-            "Seçili uygulama açılınca bağlanır, siz çıkınca kapanır (kullanım erişimi izni gerekir)",
-            autoSwitch
-        ))
+        appCard.addView(pinBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         page.addView(appCard)
 
         // Gelismis
@@ -385,7 +397,7 @@ class MainActivity : Activity() {
 
         // Alt bilgi
         page.addView(textView(
-            "Otomatik başlama: Android Ayarlar > Ağ ve internet > VPN > Geçit > \"Her zaman açık VPN\" seçeneğini açın.",
+            "Her zaman açık VPN: Android Ayarlar > Ağ ve internet > VPN > Geçit > \"Her zaman açık VPN\" seçeneğini açarsanız bağlantı sürekli açık kalır; bu durumda kısayol gerekmez.",
             12f, textMuted
         ).apply {
             setPadding(dp(4), dp(18), dp(4), 0)
@@ -396,6 +408,94 @@ class MainActivity : Activity() {
         scroll.isFillViewport = true
         scroll.addView(page)
         return scroll
+    }
+
+    private inner class AppAdapter : BaseAdapter() {
+        override fun getCount(): Int = appRows.size
+        override fun getItem(position: Int): Any = appRows[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val row: LinearLayout
+            val holder: AppRowHolder
+            if (convertView == null) {
+                row = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(8), 0, dp(8))
+                }
+                val title = textView("", 14.5f, textMain)
+                val sub = textView("", 12f, textMuted).apply {
+                    setPadding(0, dp(3), 0, 0)
+                }
+                val texts = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    addView(title)
+                    addView(sub)
+                }
+                val sw = tintedSwitch()
+                row.addView(texts)
+                row.addView(sw)
+                holder = AppRowHolder(title, sub, sw)
+                row.tag = holder
+            } else {
+                row = convertView as LinearLayout
+                holder = row.tag as AppRowHolder
+            }
+            val item = appRows[position]
+            holder.title.text = item.label
+            holder.sub.text = item.pkg
+            holder.sw.setOnCheckedChangeListener(null)
+            holder.sw.isChecked = selectedApps.contains(item.pkg)
+            holder.sw.setOnCheckedChangeListener { _, checked ->
+                if (checked) selectedApps.add(item.pkg) else selectedApps.remove(item.pkg)
+                Prefs.setSelectedPackages(this@MainActivity, HashSet(selectedApps))
+            }
+            return row
+        }
+    }
+
+    // -------------------------------------------------------------- kisayollar
+
+    private fun showShortcutDialog() {
+        val items = appRows.filter { selectedApps.contains(it.pkg) }
+        if (items.isEmpty()) {
+            Toast.makeText(this, "Önce kısayol eklenecek uygulamayı seçin.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = items.map { it.label }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Ana ekrana kısayol ekle")
+            .setItems(labels) { _, which -> addShortcut(items[which].pkg) }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
+    private fun addShortcut(pkg: String) {
+        if (Build.VERSION.SDK_INT < 26) {
+            Toast.makeText(this, "Bu Android sürümü kısayol eklemeyi desteklemiyor.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val sm = getSystemService(ShortcutManager::class.java)
+        if (sm == null || !sm.isRequestPinShortcutSupported) {
+            Toast.makeText(this, "Ana ekranınız kısayol eklemeyi desteklemiyor.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val app = appRows.firstOrNull { it.pkg == pkg } ?: return
+        try {
+            val ai = packageManager.getApplicationInfo(pkg, 0)
+            val info = ShortcutInfo.Builder(this, "launch:$pkg")
+                .setShortLabel(app.label)
+                .setLongLabel("${app.label} (Geçit ile aç)")
+                .setIcon(Icon.createWithResource(pkg, ai.icon))
+                .setIntent(LaunchActivity.intentFor(this, pkg))
+                .build()
+            sm.requestPinShortcut(info, null)
+            Toast.makeText(this, "Ana ekrandaki onay penceresinde \"Ekle\"ye dokunun.", Toast.LENGTH_LONG).show()
+        } catch (_: Throwable) {
+            Toast.makeText(this, "Kısayol eklenemedi.", Toast.LENGTH_LONG).show()
+        }
     }
 
     // --------------------------------------------------------------- ayarlar
@@ -424,38 +524,18 @@ class MainActivity : Activity() {
         ttlEdit.setText(sp.getInt("fake_ttl", 8).toString())
         dohSwitch.isChecked = sp.getBoolean("doh", true)
         rootSwitch.isChecked = sp.getBoolean("root", false)
-        val selected = Prefs.selectedPackages(this)
-        loading = true
-        for ((pkg, sw) in appSwitches) {
-            sw.isChecked = selected.contains(pkg)
-        }
-        autoSwitch.isChecked = Prefs.autoConnect(this)
-        loading = false
-    }
-
-    /** Uygulama secimi aninda kaydedilir; otomatik baglanma beklemeden kullanir. */
-    private fun saveSelectedApps() {
-        val selected = HashSet<String>()
-        for ((pkg, sw) in appSwitches) {
-            if (sw.isChecked) selected.add(pkg)
-        }
-        Prefs.setSelectedPackages(this, selected)
     }
 
     private fun saveSettings() {
         val sp = Prefs.sp(this)
         val ttl = ttlEdit.text.toString().toIntOrNull()?.coerceIn(1, 64) ?: 8
-        val selected = HashSet<String>()
-        for ((pkg, sw) in appSwitches) {
-            if (sw.isChecked) selected.add(pkg)
-        }
         sp.edit()
             .putString("strategy", strategies[strategyIndex.coerceIn(0, strategies.size - 1)])
             .putInt("fake_ttl", ttl)
             .putBoolean("doh", dohSwitch.isChecked)
             .putBoolean("root", rootSwitch.isChecked)
             .apply()
-        Prefs.setSelectedPackages(this, selected)
+        Prefs.setSelectedPackages(this, HashSet(selectedApps))
     }
 
     private fun onToggle() {
@@ -490,7 +570,9 @@ class MainActivity : Activity() {
     }
 
     private fun startServiceAction(action: String) {
-        val intent = Intent(this, BypassVpnService::class.java).setAction(action)
+        val intent = Intent(this, BypassVpnService::class.java)
+            .setAction(action)
+            .putExtra(BypassVpnService.EXTRA_AUTO_STOP, false)
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
     }
 
@@ -524,7 +606,6 @@ class MainActivity : Activity() {
             title = "Kapalı"
             sub = when {
                 err.isNotEmpty() -> "Son hata: $err"
-                Prefs.autoConnect(this) && usageAccess -> "Seçili uygulama açılınca bağlanır"
                 else -> "Başlatmak için dokunun"
             }
         } else {

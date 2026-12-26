@@ -29,17 +29,21 @@ class BypassVpnService : VpnService() {
         const val ACTION_START_VPN = "dev.dpibypass.START_VPN"
         const val ACTION_START_ROOT = "dev.dpibypass.START_ROOT"
         const val ACTION_STOP = "dev.dpibypass.STOP"
+        const val EXTRA_AUTO_STOP = "auto_stop"
         const val NOTIF_ID = 1001
         const val CHANNEL_ID = "dpibypass_status"
         const val ROOT_TCP_PORT = 45678
         const val ROOT_DNS_PORT = 45679
         private const val ACCENT = 0xFF8B5CF6.toInt()
+        /** Kisayolla acilan tunel bu kadar saniye bos kalirsa kendiliginden kapanir. */
+        private const val IDLE_STOP_SECS = 90L
     }
 
     private var tun: ParcelFileDescriptor? = null
     private var rootActive = false
     private var appliedRules = false
     private var mode = "off"
+    private var autoOwned = false
     private var appCount = 0
     private var notified = false
     private var lastRestart = 0L
@@ -51,6 +55,21 @@ class BypassVpnService : VpnService() {
     private val handler = Handler(Looper.getMainLooper())
     private val updater = object : Runnable {
         override fun run() {
+            if (mode != "off" && autoOwned) {
+                val idle = try {
+                    NativeBridge.idleSeconds()
+                } catch (_: Throwable) {
+                    0L
+                }
+                if (idle >= IDLE_STOP_SECS) {
+                    autoOwned = false
+                    Prefs.setAutoOwned(this@BypassVpnService, false)
+                    Prefs.setState(this@BypassVpnService, "off")
+                    cleanup()
+                    stopSelf()
+                    return
+                }
+            }
             if (mode != "off" && !engineAlive()) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastRestart > 5000) {
@@ -72,15 +91,26 @@ class BypassVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                autoOwned = false
+                Prefs.setAutoOwned(this, false)
                 Prefs.setState(this, "off")
                 cleanup()
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_START_ROOT -> startRootMode()
-            ACTION_START_VPN -> startVpnMode()
+            ACTION_START_ROOT -> {
+                autoOwned = intent.getBooleanExtra(EXTRA_AUTO_STOP, false)
+                Prefs.setAutoOwned(this, autoOwned)
+                startRootMode()
+            }
+            ACTION_START_VPN -> {
+                autoOwned = intent.getBooleanExtra(EXTRA_AUTO_STOP, false)
+                Prefs.setAutoOwned(this, autoOwned)
+                startVpnMode()
+            }
             else -> {
                 // START_STICKY yeniden baslatmasi (intent null).
+                autoOwned = Prefs.autoOwned(this)
                 when (Prefs.state(this)) {
                     "root" -> startRootMode()
                     "vpn" -> startVpnMode()
@@ -347,6 +377,8 @@ class BypassVpnService : VpnService() {
     // -------------------------------------------------------------- yasam dongusu
 
     override fun onRevoke() {
+        autoOwned = false
+        Prefs.setAutoOwned(this, false)
         cleanup()
         Prefs.setState(this, "off")
         stopSelf()
@@ -354,6 +386,8 @@ class BypassVpnService : VpnService() {
 
     override fun onDestroy() {
         cleanup()
+        autoOwned = false
+        Prefs.setAutoOwned(this, false)
         if (Prefs.state(this) != "off") Prefs.setState(this, "off")
         super.onDestroy()
     }

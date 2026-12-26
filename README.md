@@ -53,18 +53,21 @@ geçer. DNS, `tlsrec`/`split`/`fake` ile aynı anda çalışır.
 
 ### Otomatik aktivasyon
 
-- **Otomatik bağlan (uygulama içi):** UYGULAMALAR panelindeki anahtarı açın;
-  ilk açılışta Geçit sizi **Kullanım erişimi** ayarlarına götürür, Geçit'i
-  açın. Seçili bir uygulama açılınca bağlantı kendiliğinden başlar, siz
-  seçili olmayan bir uygulamaya geçince 10 saniye sonra kapanır. Ekran
-  kapalıyken hiçbir tarama yapılmaz.
+- **Ana ekran kısayolu (önerilen, arka planda servis yok):** UYGULAMALAR
+  panelinde uygulamaları seçin, "Ana ekrana kısayol ekle"ye dokunun ve
+  uygulamayı seçin. Kısayola dokununca Geçit önce bağlanır, hemen ardından
+  uygulama açılır. Uygulamayı kapatınca bağlantı en geç 1,5 dakika içinde
+  kendiliğinden kapanır. Arka planda sürekli çalışan izleyici servis yoktur;
+  izin olarak yalnızca bir kez verilen VPN izni kullanılır.
 - **Her zaman açık VPN (alternatif, Android'in kendi özelliği):** Ayarlar → Ağ ve
   internet → VPN → Geçit → "Her zaman açık VPN" seçeneğini açın. VPN yalnızca
   seçili uygulamaları kapsadığı için Discord/Roblox açıldığında trafik otomatik
   olarak bypass'tan geçer; diğer uygulamaların trafiği tunel dışında kalır.
-  İlk başlatmayı uygulamadan bir kez yapmanız gerekir (VPN izni).
-- VPN ayaktayken hedef uygulama kapalıysa o uygulamadan paket gelmediği için
-  işlem yapılmaz; ek yük yoktur.
+  Bağlantı sürekli açık kalır.
+- Android, erişilebilirlik izni olmadan başka bir uygulamanın açıldığını
+  bildirmez. Bu yüzden normal uygulama simgesine dokununca bağlanmak için ya
+  sürekli çalışan bir izleyici ya da erişilebilirlik izni gerekir. Geçit 0.6.0
+  bunların ikisini de kullanmaz; kısayol yöntemi arka planda hiç çalışmaz.
 
 ## Gereksinimler (derleme)
 
@@ -132,6 +135,27 @@ Ayarlar:
 -   Sesli sohbet ve oyun trafiği gibi UDP desync edilmez; olduğu gibi aktarılır.
   DNS (UDP/53) ve TCP işlenir.
 - VPN modu IPv4 kullanır; IPv6 üzerinden gelen engeller bu modda kapsanmaz.
+
+## Sürüm 0.6.0 — arka plan servisi kaldırıldı, kısayolla bağlanma, daha az RAM
+
+- **Kullanım erişimi izleyicisi tamamen kaldırıldı.** Arka planda sürekli
+  çalışan ikinci servis, bildirimi ve `PACKAGE_USAGE_STATS` / boot izinleri
+  yok artık. Yalnızca VPN servisi çalışır; o da kısayoldan açılınca 90 saniye
+  trafik olmazsa kendiliğinden kapanır.
+- **Ana ekran kısayolu:** "Ana ekrana kısayol ekle" ile seçili uygulamalar
+  için kısayol oluşturulur. Kısayol önce tüneli açar, sonra uygulamayı
+  başlatır. Uygulama seçili değilse kısayol uygulamayı VPN'siz açar.
+- **RAM: uygulama listesi artık geri dönüşümlü.** Yüzlerce uygulama için her
+  satıra ayrı görünüm oluşturan kaydırma görünümü yerine `ListView` kullanılır;
+  yalnızca ekranda görünen satırlar bellekte tutulur.
+- **RAM: Rust motoru:** Yalnızca tek iş parçacıklı Tokio çalışma zamanı
+  kullanılır (`rt-multi-thread` özelliği kaldırıldı), yardımcı iş parçacığı
+  sınırı 4'ten 2'ye ve bekleme süresi 30 s'den 5 s'ye indirildi. TCP gönderim
+  kuyruğu akış başına 64 KiB'den 32 KiB'ye düşürüldü.
+- **R8:** Release derlemesinde kullanılmayan kod ve kaynaklar ayıklanır
+  (`isMinifyEnabled`, `isShrinkResources`); JNI sınıfları korunur.
+- **Pil:** Boşta uyandırma yok. Bağlantı yalnızca seçili uygulama açıkken
+  çalışır; kısayol dışında başlatılırsa elle Durdur'a kadar açık kalır.
 
 ## Sürüm 0.5.0 — erişilebilirlik izni kaldırıldı, daha az RAM ve pil
 
