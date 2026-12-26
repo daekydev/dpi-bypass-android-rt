@@ -1,0 +1,9 @@
+/target
+/config.toml
+/dist
+app/build
+.gradle
+local.properties
+app/src/main/jniLibs/**/*.so
+*.iml
+.idea
