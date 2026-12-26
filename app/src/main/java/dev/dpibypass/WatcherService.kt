@@ -297,6 +297,8 @@ class WatcherService : Service() {
         }
     }
 
+    override fun onBind(intent: Intent?): android.os.IBinder? = null
+
     override fun onDestroy() {
         stopPolling()
         handler.removeCallbacks(stopRunnable)
