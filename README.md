@@ -136,6 +136,15 @@ Ayarlar:
   DNS (UDP/53) ve TCP işlenir.
 - VPN modu IPv4 kullanır; IPv6 üzerinden gelen engeller bu modda kapsanmaz.
 
+## Sürüm 0.6.2 — kısayol simgesi hedef uygulamanın simgesi
+
+- **Kısayol simgesi:** Ana ekrana eklenen kısayol artık Geçit'in simgesi yerine
+  seçilen uygulamanın (Discord, Roblox vb.) kendi simgesini gösterir. Hedef
+  uygulamanın simgesi 192×192 piksel bir resme çizilir; başlatıcı bu resmi
+  kendi simge biçimine göre kırpar. Simge alınamazsa Geçit'in simgesi kullanılır.
+- Eski sürümle eklenmiş kısayolların simgesi değişmez; yeni simge için kısayolu
+  silip yeniden ekleyin.
+
 ## Sürüm 0.6.1 — kısayol çökmesi düzeltmesi, hızlı ayar karosu
 
 - **Ana ekran kısayolu düzeltmesi:** Kısayol isteği artık arka planda yapılır;

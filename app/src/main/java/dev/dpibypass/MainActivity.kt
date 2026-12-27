@@ -7,8 +7,11 @@ import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
@@ -485,17 +488,20 @@ class MainActivity : Activity() {
         }
         // Kısayol isteği sistem başlatıcısına gider. Bazı cihazlarda bu çağrı
         // ana iş parçacığını bekletip "yanıt vermiyor" hatasına yol açar;
-        // bu yüzden arka planda yapılır. Simge kendi paketimizden alınır:
-        // başka uygulamanın kaynağına bağlı simge başlatıcıda hata çıkarır.
+        // bu yüzden arka planda yapılır. Simge hedef uygulamanın kendi
+        // simgesidir. Başka paketin kaynak kimliğine bağlı simge bazı
+        // başlatıcılarda yüklenemediği için simge bit haritasına çizilir.
         val appContext = applicationContext
         val label = app.label
         Thread {
             var ok = false
             try {
+                val icon = appIcon(pkg)?.let { Icon.createWithBitmap(it) }
+                    ?: Icon.createWithResource(appContext, R.mipmap.ic_launcher)
                 val info = ShortcutInfo.Builder(appContext, "launch:$pkg")
                     .setShortLabel(label)
                     .setLongLabel("$label (Geçit ile aç)")
-                    .setIcon(Icon.createWithResource(appContext, R.mipmap.ic_launcher))
+                    .setIcon(icon)
                     .setIntent(LaunchActivity.intentFor(appContext, pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     .build()
                 val mgr = appContext.getSystemService(ShortcutManager::class.java)
@@ -510,6 +516,43 @@ class MainActivity : Activity() {
             }
             handler.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
         }.start()
+    }
+
+    /**
+     * Hedef uygulamanın simgesini 192x192 bit haritasına çizer.
+     * Uyarlanabilir simgelerde arka ve ön katman maskesiz çizilir; başlatıcı
+     * bu kare simgeyi kendi biçimine göre maskeler. Simge alınamazsa null.
+     */
+    private fun appIcon(pkg: String): Bitmap? {
+        val size = 192
+        return try {
+            val d = packageManager.getApplicationIcon(pkg)
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            if (Build.VERSION.SDK_INT >= 26 && d is AdaptiveIconDrawable) {
+                val bg = d.background
+                val fg = d.foreground
+                if (bg != null || fg != null) {
+                    bg?.let {
+                        it.setBounds(0, 0, size, size)
+                        it.draw(c)
+                    }
+                    fg?.let {
+                        it.setBounds(0, 0, size, size)
+                        it.draw(c)
+                    }
+                } else {
+                    d.setBounds(0, 0, size, size)
+                    d.draw(c)
+                }
+            } else {
+                d.setBounds(0, 0, size, size)
+                d.draw(c)
+            }
+            bmp
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     // --------------------------------------------------------------- ayarlar
