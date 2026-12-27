@@ -45,6 +45,18 @@
                 android:value="Local VPN for DPI bypass" />
         </service>
 
+        <!-- Bildirim panelindeki hizli ayar karosu: bagliysa durdurur, kapaliysa baglanir. -->
+        <service
+            android:name=".GateTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notification"
+            android:label="Geçit"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- Ana ekran kisayolundan cagrilir: once tuneli acar, sonra hedef
              uygulamayi baslatir. Arka planda surekli calisan servis yoktur. -->
         <activity

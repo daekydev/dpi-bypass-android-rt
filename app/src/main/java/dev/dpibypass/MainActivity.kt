@@ -477,25 +477,39 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Bu Android sürümü kısayol eklemeyi desteklemiyor.", Toast.LENGTH_LONG).show()
             return
         }
+        val app = appRows.firstOrNull { it.pkg == pkg } ?: return
         val sm = getSystemService(ShortcutManager::class.java)
         if (sm == null || !sm.isRequestPinShortcutSupported) {
             Toast.makeText(this, "Ana ekranınız kısayol eklemeyi desteklemiyor.", Toast.LENGTH_LONG).show()
             return
         }
-        val app = appRows.firstOrNull { it.pkg == pkg } ?: return
-        try {
-            val ai = packageManager.getApplicationInfo(pkg, 0)
-            val info = ShortcutInfo.Builder(this, "launch:$pkg")
-                .setShortLabel(app.label)
-                .setLongLabel("${app.label} (Geçit ile aç)")
-                .setIcon(Icon.createWithResource(pkg, ai.icon))
-                .setIntent(LaunchActivity.intentFor(this, pkg))
-                .build()
-            sm.requestPinShortcut(info, null)
-            Toast.makeText(this, "Ana ekrandaki onay penceresinde \"Ekle\"ye dokunun.", Toast.LENGTH_LONG).show()
-        } catch (_: Throwable) {
-            Toast.makeText(this, "Kısayol eklenemedi.", Toast.LENGTH_LONG).show()
-        }
+        // Kısayol isteği sistem başlatıcısına gider. Bazı cihazlarda bu çağrı
+        // ana iş parçacığını bekletip "yanıt vermiyor" hatasına yol açar;
+        // bu yüzden arka planda yapılır. Simge kendi paketimizden alınır:
+        // başka uygulamanın kaynağına bağlı simge başlatıcıda hata çıkarır.
+        val appContext = applicationContext
+        val label = app.label
+        Thread {
+            var ok = false
+            try {
+                val info = ShortcutInfo.Builder(appContext, "launch:$pkg")
+                    .setShortLabel(label)
+                    .setLongLabel("$label (Geçit ile aç)")
+                    .setIcon(Icon.createWithResource(appContext, R.mipmap.ic_launcher))
+                    .setIntent(LaunchActivity.intentFor(appContext, pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    .build()
+                val mgr = appContext.getSystemService(ShortcutManager::class.java)
+                ok = mgr != null && mgr.requestPinShortcut(info, null)
+            } catch (_: Throwable) {
+                ok = false
+            }
+            val msg = if (ok) {
+                "Ana ekrandaki onay penceresinde \"Ekle\"ye dokunun."
+            } else {
+                "Kısayol eklenemedi. Ana ekranınız kısayol eklemeyi desteklemiyor olabilir."
+            }
+            handler.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+        }.start()
     }
 
     // --------------------------------------------------------------- ayarlar

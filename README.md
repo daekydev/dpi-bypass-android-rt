@@ -136,6 +136,18 @@ Ayarlar:
   DNS (UDP/53) ve TCP işlenir.
 - VPN modu IPv4 kullanır; IPv6 üzerinden gelen engeller bu modda kapsanmaz.
 
+## Sürüm 0.6.1 — kısayol çökmesi düzeltmesi, hızlı ayar karosu
+
+- **Ana ekran kısayolu düzeltmesi:** Kısayol isteği artık arka planda yapılır;
+  ana iş parçacığı beklemediği için "yanıt vermiyor" hatası oluşmaz. Kısayol
+  simgesi kendi paketimizden alınır; başka uygulamanın simge kaynağına bağlı
+  kısayol başlatıcıda hataya yol açıyordu.
+- **Hızlı ayar karosu:** Bildirim panelini indirince çıkan kısayollara (Wi-Fi,
+  mobil veri vb.) "Geçit" karosu eklenebilir. Düzenle → "Geçit" karosunu
+  sürükleyip bırakın. Karo bağlıysa durdurur, kapalıysa bağlanır. İlk bağlanmada
+  VPN izni yoksa izni sorar. Arka planda sürekli çalışmaz; yalnızca panel
+  açıldığında durumu tazeler.
+
 ## Sürüm 0.6.0 — arka plan servisi kaldırıldı, kısayolla bağlanma, daha az RAM
 
 - **Kullanım erişimi izleyicisi tamamen kaldırıldı.** Arka planda sürekli

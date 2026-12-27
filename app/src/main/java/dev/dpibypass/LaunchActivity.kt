@@ -12,31 +12,42 @@ import android.os.Looper
 import android.widget.Toast
 
 /**
- * Ana ekran kisayolundan cagrilir.
+ * Ana ekran kisayolundan ve hizli ayar karosundan cagrilir.
  *
- * Once tuneli baslatir (VPN izni gerekiyorsa onu sorar), baglanti hazir
- * olunca hedef uygulamayi acar ve kapanir. Boylece arka planda calisan bir
- * izleyici servise gerek kalmaz.
+ * - Kısayol (dpibypass://launch/<paket>): once tuneli baslatir (VPN izni
+ *   gerekiyorsa onu sorar), baglanti hazir olunca hedef uygulamayi acar ve
+ *   kapanir. Boylece arka planda calisan bir izleyici servise gerek kalmaz.
+ * - Kara (dpibypass://launch/toggle): bagliysa durdurur, kapaliysa baglanir.
+ *   VPN izni yoksa once onu sorar.
  */
 class LaunchActivity : Activity() {
 
     companion object {
         const val SCHEME = "dpibypass"
         const val HOST = "launch"
+        const val TOGGLE = "toggle"
         private const val REQ_VPN = 202
         private const val WAIT_MS = 2500L
         private const val STEP_MS = 50L
 
+        private fun uri(path: String): Intent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.Builder().scheme(SCHEME).authority(HOST).appendPath(path).build()
+        )
+
         /** Kisayolun acacagi niyet: dpibypass://launch/<paket> */
         fun intentFor(ctx: Context, pkg: String): Intent =
-            Intent(
-                Intent.ACTION_VIEW,
-                Uri.Builder().scheme(SCHEME).authority(HOST).appendPath(pkg).build()
-            ).setClass(ctx, LaunchActivity::class.java)
+            uri(pkg).setClass(ctx, LaunchActivity::class.java)
+
+        /** Hizli ayar karosu icin: dpibypass://launch/toggle */
+        fun toggleIntent(ctx: Context): Intent =
+            uri(TOGGLE).setClass(ctx, LaunchActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var target = ""
+    private var toggleMode = false
     private var waited = 0L
     private var opened = false
 
@@ -58,7 +69,13 @@ class LaunchActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        target = intent?.data?.lastPathSegment ?: ""
+        val path = intent?.data?.lastPathSegment ?: ""
+        if (path == TOGGLE) {
+            toggleMode = true
+            handleToggle()
+            return
+        }
+        target = path
         if (target.isEmpty()) {
             finish()
             return
@@ -86,14 +103,47 @@ class LaunchActivity : Activity() {
                 return
             }
         }
-        startTunnel(wantRoot)
+        startTunnel(wantRoot, autoStop = true)
     }
 
-    private fun startTunnel(wantRoot: Boolean) {
+    /** Kara: bagliysa durdurur, kapaliysa baglanir (bosta kendiliginden kapanmaz). */
+    private fun handleToggle() {
+        if (Prefs.state(this) != "off") {
+            try {
+                startService(Intent(this, BypassVpnService::class.java).setAction(BypassVpnService.ACTION_STOP))
+            } catch (_: Throwable) {
+                stopService(Intent(this, BypassVpnService::class.java))
+            }
+            Prefs.setState(this, "off")
+            finish()
+            return
+        }
+        val wantRoot = Prefs.sp(this).getBoolean("root", false) && RootManager.hasRoot()
+        if (!wantRoot) {
+            val prep = try {
+                VpnService.prepare(this)
+            } catch (_: Throwable) {
+                null
+            }
+            if (prep != null) {
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(prep, REQ_VPN)
+                } catch (_: Throwable) {
+                    finish()
+                }
+                return
+            }
+        }
+        startTunnel(wantRoot, autoStop = false)
+        finish()
+    }
+
+    private fun startTunnel(wantRoot: Boolean, autoStop: Boolean) {
         val action = if (wantRoot) BypassVpnService.ACTION_START_ROOT else BypassVpnService.ACTION_START_VPN
         val i = Intent(this, BypassVpnService::class.java)
             .setAction(action)
-            .putExtra(BypassVpnService.EXTRA_AUTO_STOP, true)
+            .putExtra(BypassVpnService.EXTRA_AUTO_STOP, autoStop)
         try {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
         } catch (_: Throwable) {
@@ -103,6 +153,7 @@ class LaunchActivity : Activity() {
                 Prefs.setLastError(this, "Bağlantı başlatılamadı")
             }
         }
+        if (!autoStop) return
         waited = 0L
         handler.removeCallbacks(waiter)
         handler.postDelayed(waiter, STEP_MS)
@@ -112,10 +163,15 @@ class LaunchActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQ_VPN) return
         if (resultCode == RESULT_OK) {
-            startTunnel(false)
+            if (toggleMode) {
+                startTunnel(false, autoStop = false)
+                finish()
+            } else {
+                startTunnel(false, autoStop = true)
+            }
         } else {
             Toast.makeText(this, "VPN izni verilmedi.", Toast.LENGTH_LONG).show()
-            openTarget()
+            if (toggleMode) finish() else openTarget()
         }
     }
 
