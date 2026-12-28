@@ -354,7 +354,7 @@ class MainActivity : Activity() {
             setHintTextColor(textMuted)
             setTextColor(textMain)
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             background = rounded(surface2, 12, border)
             setPadding(dp(14), dp(11), dp(14), dp(11))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
