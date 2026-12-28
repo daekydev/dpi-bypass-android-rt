@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.net.VpnService
@@ -20,7 +21,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
+import android.util.LruCache
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -38,7 +42,7 @@ import org.json.JSONObject
 class MainActivity : Activity() {
 
     private data class AppRow(val pkg: String, val label: String)
-    private class AppRowHolder(val title: TextView, val sub: TextView, val sw: Switch)
+    private class AppRowHolder(val title: TextView, val sub: TextView, val sw: Switch, val icon: ImageView)
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var statusDot: View
@@ -51,8 +55,14 @@ class MainActivity : Activity() {
     private lateinit var dohSwitch: Switch
     private lateinit var rootSwitch: Switch
     private val appRows = ArrayList<AppRow>()
+    // Arama sonucuna gore gosterilen satirlar (appRows'un alt kumesi).
+    private val shownRows = ArrayList<AppRow>()
+    private var searchText = ""
+    // Simge onbellegi sinirli tutulur; listeden cikan simgeler bellekten atilir.
+    private val iconCache = LruCache<String, Drawable>(48)
     private val selectedApps = HashSet<String>()
     private var strategyIndex = 0
+    private var appList: ListView? = null
     private var statusOn = false
     private var lastTitle = ""
     private var lastSub = ""
@@ -338,6 +348,29 @@ class MainActivity : Activity() {
         appCard.addView(textView("Yalnızca açık olan uygulamaların trafiği tunelden geçer. Hiçbiri seçilmezse tüm trafik geçer.", 12f, textMuted).apply {
             setPadding(0, dp(4), 0, dp(4))
         })
+        val search = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            hint = "Uygulama ara"
+            setHintTextColor(textMuted)
+            setTextColor(textMain)
+            textSize = 14f
+            singleLine = true
+            background = rounded(surface2, 12, border)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+            includeFontPadding = false
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    searchText = s?.toString()?.trim()?.lowercase() ?: ""
+                    applyFilter()
+                }
+            })
+        }
+        appCard.addView(search)
         val pm = packageManager
         val launcher = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
         val found = try {
@@ -359,18 +392,21 @@ class MainActivity : Activity() {
         }
         appRows.addAll(found)
         selectedApps.addAll(Prefs.selectedPackages(this))
+        applyFilter()
 
         // ListView gorunur satirlari geri donusturur; yuzlerce uygulama icin
-        // her satira ayri gorunum olusturulmaz (RAM tasarrufu).
+        // her satira ayri gorunum olusturulmaz (RAM tasarrufu). Liste sabit
+        // yuksekliktedir ve kendi icinde kayar; sayfa asagi uzamaz.
         val list = ListView(this).apply {
             adapter = AppAdapter()
             divider = ColorDrawable(border)
             dividerHeight = dp(1)
             setPadding(0, dp(4), 0, dp(4))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)).apply {
                 topMargin = dp(6)
             }
         }
+        appList = list
         appCard.addView(list)
         appCard.addView(divider())
         appCard.addView(textView("Otomatik bağlanma", 14.5f, textMain))
@@ -414,8 +450,8 @@ class MainActivity : Activity() {
     }
 
     private inner class AppAdapter : BaseAdapter() {
-        override fun getCount(): Int = appRows.size
-        override fun getItem(position: Int): Any = appRows[position]
+        override fun getCount(): Int = shownRows.size
+        override fun getItem(position: Int): Any = shownRows[position]
         override fun getItemId(position: Int): Long = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
@@ -426,6 +462,10 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, dp(8), 0, dp(8))
+                }
+                val icon = ImageView(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(12) }
+                    scaleType = ImageView.ScaleType.FIT_CENTER
                 }
                 val title = textView("", 14.5f, textMain)
                 val sub = textView("", 12f, textMuted).apply {
@@ -438,17 +478,19 @@ class MainActivity : Activity() {
                     addView(sub)
                 }
                 val sw = tintedSwitch()
+                row.addView(icon)
                 row.addView(texts)
                 row.addView(sw)
-                holder = AppRowHolder(title, sub, sw)
+                holder = AppRowHolder(title, sub, sw, icon)
                 row.tag = holder
             } else {
                 row = convertView as LinearLayout
                 holder = row.tag as AppRowHolder
             }
-            val item = appRows[position]
+            val item = shownRows[position]
             holder.title.text = item.label
             holder.sub.text = item.pkg
+            holder.icon.setImageDrawable(iconFor(item.pkg))
             holder.sw.setOnCheckedChangeListener(null)
             holder.sw.isChecked = selectedApps.contains(item.pkg)
             holder.sw.setOnCheckedChangeListener { _, checked ->
@@ -456,6 +498,36 @@ class MainActivity : Activity() {
                 Prefs.setSelectedPackages(this@MainActivity, HashSet(selectedApps))
             }
             return row
+        }
+    }
+
+    /** Simgeyi onbekten alir; yoksa yukleyip onbellege ekler. */
+    private fun iconFor(pkg: String): Drawable? {
+        iconCache.get(pkg)?.let { return it }
+        val d = try {
+            packageManager.getApplicationIcon(pkg)
+        } catch (_: Throwable) {
+            null
+        }
+        if (d != null) iconCache.put(pkg, d)
+        return d
+    }
+
+    /** Arama metnine gore gosterilecek uygulamalari suzer. */
+    private fun applyFilter() {
+        shownRows.clear()
+        if (searchText.isEmpty()) {
+            shownRows.addAll(appRows)
+        } else {
+            for (r in appRows) {
+                if (r.label.lowercase().contains(searchText) || r.pkg.lowercase().contains(searchText)) {
+                    shownRows.add(r)
+                }
+            }
+        }
+        appList?.let {
+            (it.adapter as? BaseAdapter)?.notifyDataSetChanged()
+            it.setSelection(0)
         }
     }
 
@@ -496,8 +568,12 @@ class MainActivity : Activity() {
         Thread {
             var ok = false
             try {
-                val icon = appIcon(pkg)?.let { Icon.createWithBitmap(it) }
-                    ?: Icon.createWithResource(appContext, R.mipmap.ic_launcher)
+                val icon = appIcon(pkg)?.let { bmp ->
+                    // Uyarlanabilir bit haritasi: başlatıcı simgeyi beyaz zemin
+                    // eklemeden tam boyutta kendi maskesiyle gösterir.
+                    if (Build.VERSION.SDK_INT >= 26) Icon.createWithAdaptiveBitmap(bmp)
+                    else Icon.createWithBitmap(bmp)
+                } ?: Icon.createWithResource(appContext, R.mipmap.ic_launcher)
                 val info = ShortcutInfo.Builder(appContext, "launch:$pkg")
                     .setShortLabel(label)
                     .setLongLabel("$label (Geçit ile aç)")

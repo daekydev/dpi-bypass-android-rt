@@ -136,6 +136,18 @@ Ayarlar:
   DNS (UDP/53) ve TCP işlenir.
 - VPN modu IPv4 kullanır; IPv6 üzerinden gelen engeller bu modda kapsanmaz.
 
+## Sürüm 0.6.3 — simgeli ve aranabilir uygulama listesi, tam boy kısayol simgesi
+
+- **Tüm uygulamalar:** Uygulama listesi artık simgelerle gelir. Android 11+
+  sorgu kısıtı için `QUERY_ALL_PACKAGES` izni eklendi; liste eksik gelmez.
+- **Arama:** Liste üstünde "Uygulama ara" kutusu var. Uygulama adı ya da paket
+  adına göre süzer.
+- **İçten kaydırma:** Liste sabit yükseklikte bir alandır (360 dp) ve kendi
+  içinde kayar; sayfa aşağı doğru uzamaz.
+- **Kısayol simgesi:** Kısayol simgesi uyarlanabilir bit haritası olarak
+  verilir. Başlatıcı artık simgeyi beyaz zemin ve boşluk eklemeden tam boyutta
+  gösterir.
+
 ## Sürüm 0.6.2 — kısayol simgesi hedef uygulamanın simgesi
 
 - **Kısayol simgesi:** Ana ekrana eklenen kısayol artık Geçit'in simgesi yerine
